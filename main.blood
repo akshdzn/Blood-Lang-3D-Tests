@@ -29,19 +29,55 @@ priv fn read_f32_le(bytes: [u8], off: u64) -> f32 {
     f32.from_bits(read_u32_le(bytes, off))
 }
 
-priv fn mat4_to_push(m: math.Mat4, cam: math.Vec3) -> PushConstants {
-    PushConstants {
-        mvp: [
-            m.x_axis.x, m.x_axis.y, m.x_axis.z, m.x_axis.w,
-            m.y_axis.x, m.y_axis.y, m.y_axis.z, m.y_axis.w,
-            m.z_axis.x, m.z_axis.y, m.z_axis.z, m.z_axis.w,
-            m.w_axis.x, m.w_axis.y, m.w_axis.z, m.w_axis.w,
-        ]
-        cam_x: cam.x
-        cam_y: cam.y
-        cam_z: cam.z
-        cam_w: 1.0
+priv fn mat4_to_arr(m: math.Mat4) -> [f32; 16] {
+    [
+        m.x_axis.x, m.x_axis.y, m.x_axis.z, m.x_axis.w,
+        m.y_axis.x, m.y_axis.y, m.y_axis.z, m.y_axis.w,
+        m.z_axis.x, m.z_axis.y, m.z_axis.z, m.z_axis.w,
+        m.w_axis.x, m.w_axis.y, m.w_axis.z, m.w_axis.w,
+    ]
+}
+
+priv fn mat4_to_push(mvp: math.Mat4) -> PushConstants {
+    PushConstants { mvp: mat4_to_arr(mvp) }
+}
+
+priv fn ext_name_matches(props: VkExtensionProperties, target: str) -> bool {
+    let tlen: u64 = target.len()
+    if tlen >= 256u64 { return false }
+    for i in 0..tlen {
+        if props.extension_name[i] != target.byte(i) {
+            return false
+        }
     }
+    props.extension_name[tlen] == 0u8
+}
+
+priv fn phys_supports_rt(phys: u64) -> bool needs { Vk } {
+    let count: u32 = 0u32
+    if Vk.enumerate_device_extension_properties(phys, 0u64, mut count, .None) != VK_SUCCESS || count == 0u32 {
+        return false
+    }
+    let exts: Vec<VkExtensionProperties> = Vec.with_capacity(count.to_u64())
+    for _ in 0..count.to_u64() {
+        exts.push(VkExtensionProperties { extension_name: [0u8; 256], spec_version: 0u32 })
+    }
+    if Vk.enumerate_device_extension_properties(phys, 0u64, mut count, .Some(exts.view_of())) != VK_SUCCESS {
+        return false
+    }
+    let has_sc: bool = false
+    let has_rq: bool = false
+    let has_as: bool = false
+    let has_dho: bool = false
+    let has_bda: bool = false
+    for e in exts {
+        if ext_name_matches(e, "VK_KHR_swapchain") { has_sc = true }
+        if ext_name_matches(e, "VK_KHR_ray_query") { has_rq = true }
+        if ext_name_matches(e, "VK_KHR_acceleration_structure") { has_as = true }
+        if ext_name_matches(e, "VK_KHR_deferred_host_operations") { has_dho = true }
+        if ext_name_matches(e, "VK_KHR_buffer_device_address") { has_bda = true }
+    }
+    has_sc && has_rq && has_as && has_dho && has_bda
 }
 
 priv fn find_memory_type(
@@ -66,6 +102,7 @@ priv fn create_buffer_with_data(
     mem_props: VkPhysicalDeviceMemoryProperties,
     data: [u8],
     usage: u32,
+    need_device_addr: bool,
 ) -> Option<(u64, u64)> needs { Vk, Sdl } {
     let size: u64 = data.len()
     let info = VkBufferCreateInfo {
@@ -85,13 +122,22 @@ priv fn create_buffer_with_data(
         Vk.destroy_buffer(device, buf, 0u64)
         return .None
     }
+    let alloc_flags = VkMemoryAllocateFlagsInfo { flags: VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT }
+    let p_next: u64 = if need_device_addr {
+        Sdl.raw_addr_alloc_flags(alloc_flags, 0, std.ffi.CSize.from_u64(0u64))
+    } else {
+        0u64
+    }
     let alloc = VkMemoryAllocateInfo {
         s_type: VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO
+        p_next
         allocation_size: reqs.size
         memory_type_index: mem_type
     }
     let mem: u64 = 0u64
-    if Vk.allocate_memory(device, alloc, 0u64, mut mem) != VK_SUCCESS {
+    let arc = Vk.allocate_memory(device, alloc, 0u64, mut mem)
+    defer keep(alloc_flags)
+    if arc != VK_SUCCESS {
         Vk.destroy_buffer(device, buf, 0u64)
         return .None
     }
@@ -108,6 +154,51 @@ priv fn create_buffer_with_data(
     }
     let _ = Sdl.memcpy_to_raw(mapped, data, std.ffi.CSize.from_u64(size))
     Vk.unmap_memory(device, mem)
+    .Some((buf, mem))
+}
+
+priv fn create_bda_buffer(
+    device: u64,
+    mem_props: VkPhysicalDeviceMemoryProperties,
+    size: u64,
+    usage: u32,
+    mem_flags: u32,
+) -> Option<(u64, u64)> needs { Vk, Sdl } {
+    let info = VkBufferCreateInfo {
+        s_type: VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO
+        size
+        usage
+        sharing_mode: VK_SHARING_MODE_EXCLUSIVE
+    }
+    let buf: u64 = 0u64
+    if Vk.create_buffer(device, info, 0u64, mut buf) != VK_SUCCESS {
+        return .None
+    }
+    let reqs = VkMemoryRequirements {}
+    Vk.get_buffer_memory_requirements(device, buf, mut reqs)
+    let .Some(mem_type) = find_memory_type(mem_props, reqs.memory_type_bits, mem_flags) else {
+        Vk.destroy_buffer(device, buf, 0u64)
+        return .None
+    }
+    let alloc_flags = VkMemoryAllocateFlagsInfo { flags: VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT }
+    let alloc = VkMemoryAllocateInfo {
+        s_type: VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO
+        p_next: Sdl.raw_addr_alloc_flags(alloc_flags, 0, std.ffi.CSize.from_u64(0u64))
+        allocation_size: reqs.size
+        memory_type_index: mem_type
+    }
+    let mem: u64 = 0u64
+    let arc = Vk.allocate_memory(device, alloc, 0u64, mut mem)
+    defer keep(alloc_flags)
+    if arc != VK_SUCCESS {
+        Vk.destroy_buffer(device, buf, 0u64)
+        return .None
+    }
+    if Vk.bind_buffer_memory(device, buf, mem, 0u64) != VK_SUCCESS {
+        Vk.free_memory(device, mem, 0u64)
+        Vk.destroy_buffer(device, buf, 0u64)
+        return .None
+    }
     .Some((buf, mem))
 }
 
@@ -157,6 +248,22 @@ priv fn create_dynamic_vertex_buffer(
     .Some((buf, mem, mapped))
 }
 
+priv fn create_shader_module(device: u64, spv: [u8]) -> Option<u64> needs { Vk, Sdl } {
+    if spv.len() == 0u64 || (spv.len() % 4u64) != 0u64 {
+        return .None
+    }
+    let p_code: u64 = Sdl.raw_addr_bytes(spv, 0, std.ffi.CSize.from_u64(0u64))
+    let info = VkShaderModuleCreateInfo {
+        s_type: VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO
+        code_size: spv.len()
+        p_code
+    }
+    let mod_handle: u64 = 0u64
+    let rc = Vk.create_shader_module(device, info, 0u64, mut mod_handle)
+    defer keep(spv)
+    if rc != VK_SUCCESS { .None } else { .Some(mod_handle) }
+}
+
 priv fn create_hud_pipeline(
     device: u64,
     render_pass: u64,
@@ -173,7 +280,6 @@ priv fn create_hud_pipeline(
 
     let entry_name = c"main"
     let entry_ptr: u64 = std.ffi.CStr.as_ptr(entry_name)
-
     let stages: [VkPipelineShaderStageCreateInfo] = [
         VkPipelineShaderStageCreateInfo {
             s_type: VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO
@@ -188,7 +294,6 @@ priv fn create_hud_pipeline(
             p_name: entry_ptr
         },
     ]
-
     let binding = VkVertexInputBindingDescription {
         binding: 0u32
         stride: 24u32
@@ -252,15 +357,11 @@ priv fn create_hud_pipeline(
         dynamic_state_count: 2u32
         p_dynamic_states: Sdl.raw_addr_u32(dyn_states, 0, std.ffi.CSize.from_u64(0u64))
     }
-
-    let layout_info = VkPipelineLayoutCreateInfo {
-        s_type: VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO
-    }
+    let layout_info = VkPipelineLayoutCreateInfo { s_type: VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO }
     let layout: u64 = 0u64
     if Vk.create_pipeline_layout(device, layout_info, 0u64, mut layout) != VK_SUCCESS {
         return .None
     }
-
     let gp_infos: [VkGraphicsPipelineCreateInfo] = [
         VkGraphicsPipelineCreateInfo {
             s_type: VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO
@@ -303,22 +404,6 @@ priv fn create_hud_pipeline(
     .Some((layout, pipelines[0]))
 }
 
-priv fn create_shader_module(device: u64, spv: [u8]) -> Option<u64> needs { Vk, Sdl } {
-    if spv.len() == 0u64 || (spv.len() % 4u64) != 0u64 {
-        return .None
-    }
-    let p_code: u64 = Sdl.raw_addr_bytes(spv, 0, std.ffi.CSize.from_u64(0u64))
-    let info = VkShaderModuleCreateInfo {
-        s_type: VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO
-        code_size: spv.len()
-        p_code
-    }
-    let mod_handle: u64 = 0u64
-    let rc = Vk.create_shader_module(device, info, 0u64, mut mod_handle)
-    defer keep(spv)
-    if rc != VK_SUCCESS { .None } else { .Some(mod_handle) }
-}
-
 priv struct SwapchainState {
     swapchain: u64
     format: u32
@@ -332,24 +417,12 @@ priv struct SwapchainState {
 }
 
 priv fn destroy_swapchain_state(device: u64, move sc: SwapchainState) needs { Vk } {
-    for fb in sc.framebuffers {
-        Vk.destroy_framebuffer(device, fb, 0u64)
-    }
-    if sc.depth_view != 0u64 {
-        Vk.destroy_image_view(device, sc.depth_view, 0u64)
-    }
-    if sc.depth_image != 0u64 {
-        Vk.destroy_image(device, sc.depth_image, 0u64)
-    }
-    if sc.depth_mem != 0u64 {
-        Vk.free_memory(device, sc.depth_mem, 0u64)
-    }
-    for v in sc.views {
-        Vk.destroy_image_view(device, v, 0u64)
-    }
-    if sc.swapchain != 0u64 {
-        Vk.destroy_swapchain_khr(device, sc.swapchain, 0u64)
-    }
+    for fb in sc.framebuffers { Vk.destroy_framebuffer(device, fb, 0u64) }
+    if sc.depth_view != 0u64 { Vk.destroy_image_view(device, sc.depth_view, 0u64) }
+    if sc.depth_image != 0u64 { Vk.destroy_image(device, sc.depth_image, 0u64) }
+    if sc.depth_mem != 0u64 { Vk.free_memory(device, sc.depth_mem, 0u64) }
+    for v in sc.views { Vk.destroy_image_view(device, v, 0u64) }
+    if sc.swapchain != 0u64 { Vk.destroy_swapchain_khr(device, sc.swapchain, 0u64) }
 }
 
 priv fn create_render_pass(device: u64, color_format: u32) -> Option<u64> needs { Vk, Sdl } {
@@ -389,14 +462,16 @@ priv fn create_render_pass(device: u64, color_format: u32) -> Option<u64> needs 
         p_color_attachments: Sdl.raw_addr_att_ref(color_ref, 0, std.ffi.CSize.from_u64(0u64))
         p_depth_stencil_attachment: Sdl.raw_addr_att_ref(depth_ref, 0, std.ffi.CSize.from_u64(0u64))
     }
-    let dep = VkSubpassDependency {
-        src_subpass: VK_SUBPASS_EXTERNAL
-        dst_subpass: 0u32
-        src_stage_mask: VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT
-        dst_stage_mask: VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT
-        src_access_mask: 0u32
-        dst_access_mask: VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT
-    }
+    let deps: [VkSubpassDependency] = [
+        VkSubpassDependency {
+            src_subpass: VK_SUBPASS_EXTERNAL
+            dst_subpass: 0u32
+            src_stage_mask: VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT
+            dst_stage_mask: VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT
+            src_access_mask: 0u32
+            dst_access_mask: VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT
+        },
+    ]
     let rp_info = VkRenderPassCreateInfo {
         s_type: VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO
         attachment_count: 2u32
@@ -404,7 +479,7 @@ priv fn create_render_pass(device: u64, color_format: u32) -> Option<u64> needs 
         subpass_count: 1u32
         p_subpasses: Sdl.raw_addr_subpass(subpass, 0, std.ffi.CSize.from_u64(0u64))
         dependency_count: 1u32
-        p_dependencies: Sdl.raw_addr_dep(dep, 0, std.ffi.CSize.from_u64(0u64))
+        p_dependencies: Sdl.raw_addr_dep(deps, 0, std.ffi.CSize.from_u64(0u64))
     }
     let rp: u64 = 0u64
     let rc = Vk.create_render_pass(device, rp_info, 0u64, mut rp)
@@ -412,13 +487,14 @@ priv fn create_render_pass(device: u64, color_format: u32) -> Option<u64> needs 
     defer keep(color_ref)
     defer keep(depth_ref)
     defer keep(subpass)
-    defer keep(dep)
+    defer keep(deps)
     if rc != VK_SUCCESS { .None } else { .Some(rp) }
 }
 
 priv fn create_graphics_pipeline(
     device: u64,
     render_pass: u64,
+    desc_set_layout: u64,
     vert_spv: [u8],
     frag_spv: [u8],
 ) -> Option<(u64, u64)> needs { Vk, Sdl } {
@@ -432,7 +508,6 @@ priv fn create_graphics_pipeline(
 
     let entry_name = c"main"
     let entry_ptr: u64 = std.ffi.CStr.as_ptr(entry_name)
-
     let stages: [VkPipelineShaderStageCreateInfo] = [
         VkPipelineShaderStageCreateInfo {
             s_type: VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO
@@ -447,7 +522,6 @@ priv fn create_graphics_pipeline(
             p_name: entry_ptr
         },
     ]
-
     let binding = VkVertexInputBindingDescription {
         binding: 0u32
         stride: 40u32
@@ -505,21 +579,24 @@ priv fn create_graphics_pipeline(
         dynamic_state_count: 2u32
         p_dynamic_states: Sdl.raw_addr_u32(dyn_states, 0, std.ffi.CSize.from_u64(0u64))
     }
-
     let push_ranges: [VkPushConstantRange] = [
         VkPushConstantRange {
-            stage_flags: VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT
+            stage_flags: VK_SHADER_STAGE_VERTEX_BIT
             offset: 0u32
-            size: 80u32
+            size: 64u32
         },
     ]
+    let set_layouts: [u64] = [desc_set_layout]
     let layout_info = VkPipelineLayoutCreateInfo {
         s_type: VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO
+        set_layout_count: 1u32
+        p_set_layouts: Sdl.raw_addr_u64(set_layouts, 0, std.ffi.CSize.from_u64(0u64))
         push_constant_range_count: 1u32
         p_push_constant_ranges: Sdl.raw_addr_push(push_ranges, 0, std.ffi.CSize.from_u64(0u64))
     }
     let layout: u64 = 0u64
     let lrc = Vk.create_pipeline_layout(device, layout_info, 0u64, mut layout)
+    defer keep(set_layouts)
     if lrc != VK_SUCCESS { return .None }
 
     let gp_infos: [VkGraphicsPipelineCreateInfo] = [
@@ -582,7 +659,6 @@ priv fn create_swapchain_state(
     if Vk.get_physical_device_surface_capabilities_khr(phys, surface, mut caps) != VK_SUCCESS {
         return .None
     }
-
     let extent = if caps.current_extent.width != 4294967295u32 {
         caps.current_extent
     } else {
@@ -593,14 +669,12 @@ priv fn create_swapchain_state(
     if extent.width == 0u32 || extent.height == 0u32 {
         return .None
     }
-
     let img_count: u32 = caps.min_image_count + 1u32
     let clamped_count: u32 = if caps.max_image_count > 0u32 && img_count > caps.max_image_count {
         caps.max_image_count
     } else {
         img_count
     }
-
     let families: [u32] = [gfx_family, present_family]
     let sharing_mode: u32 = if gfx_family != present_family { VK_SHARING_MODE_CONCURRENT } else { VK_SHARING_MODE_EXCLUSIVE }
     let fam_count: u32 = if gfx_family != present_family { 2u32 } else { 0u32 }
@@ -609,7 +683,6 @@ priv fn create_swapchain_state(
     } else {
         0u64
     }
-
     let sc_info = VkSwapchainCreateInfoKHR {
         s_type: VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR
         surface
@@ -663,7 +736,6 @@ priv fn create_swapchain_state(
         views.push(view)
     }
 
-    // Depth image (D32_SFLOAT)
     let dinfo = VkImageCreateInfo {
         s_type: VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO
         image_type: VK_IMAGE_TYPE_2D
@@ -767,14 +839,14 @@ priv fn create_swapchain_state(
     })
 }
 
-priv fn run_app() -> u8 needs { Sdl, Vk, std.sys.Fs, std.sys.Stdio } {
+priv fn run_app() -> u8 needs { Sdl, Vk, VkRt, std.sys.Fs, std.sys.Stdio } {
     if !Sdl.init(SDL_INIT_VIDEO) {
         log_err("SDL_Init failed")
         return 1u8
     }
     defer Sdl.quit()
 
-    let title = c"blood3d — Cornell Box (Vulkan + SDL3)"
+    let title = c"blood3d — Cornell Box (Vulkan VK_KHR_ray_query + SDL3)"
     let flags: u64 = SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE
     let window: u64 = Sdl.create_window(title, 1024, 768, flags)
     if window == 0u64 {
@@ -797,7 +869,7 @@ priv fn run_app() -> u8 needs { Sdl, Vk, std.sys.Fs, std.sys.Stdio } {
         application_version: VK_API_VERSION_1_0
         p_engine_name: std.ffi.CStr.as_ptr(app_name)
         engine_version: VK_API_VERSION_1_0
-        api_version: VK_API_VERSION_1_0
+        api_version: VK_API_VERSION_1_2
     }
     let inst_info = VkInstanceCreateInfo {
         s_type: VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO
@@ -821,7 +893,7 @@ priv fn run_app() -> u8 needs { Sdl, Vk, std.sys.Fs, std.sys.Stdio } {
     }
     defer Sdl.vulkan_destroy_surface(instance, surface, 0u64)
 
-    // Pick physical device & queue families
+    // Pick physical device supporting VK_KHR_ray_query + graphics + present
     let dev_count: u32 = 0u32
     let _ = Vk.enumerate_physical_devices(instance, mut dev_count, .None)
     if dev_count == 0u32 {
@@ -839,6 +911,7 @@ priv fn run_app() -> u8 needs { Sdl, Vk, std.sys.Fs, std.sys.Stdio } {
 
     for p in phys_list {
         if found_dev { break }
+        if !phys_supports_rt(p) { continue }
         let qcount: u32 = 0u32
         Vk.get_physical_device_queue_family_properties(p, mut qcount, .None)
         if qcount == 0u32 { continue }
@@ -869,7 +942,7 @@ priv fn run_app() -> u8 needs { Sdl, Vk, std.sys.Fs, std.sys.Stdio } {
         }
     }
     if !found_dev {
-        log_err("No GPU with graphics + present queues found")
+        log_err("No GPU supporting VK_KHR_ray_query + graphics + present found")
         return 1u8
     }
 
@@ -879,7 +952,7 @@ priv fn run_app() -> u8 needs { Sdl, Vk, std.sys.Fs, std.sys.Stdio } {
     }
     Vk.get_physical_device_memory_properties(chosen_phys, mut mem_props)
 
-    // Create logical device
+    // Create logical device with bufferDeviceAddress, accelerationStructure, and rayQuery features
     let prio: [f32] = [1.0]
     let prio_ptr: u64 = Sdl.raw_addr_f32(prio, 0, std.ffi.CSize.from_u64(0u64))
     let q_infos: Vec<VkDeviceQueueCreateInfo> = Vec.new()
@@ -897,14 +970,36 @@ priv fn run_app() -> u8 needs { Sdl, Vk, std.sys.Fs, std.sys.Stdio } {
             p_queue_priorities: prio_ptr
         })
     }
-    let sc_ext_name = c"VK_KHR_swapchain"
-    let dev_exts: [u64] = [std.ffi.CStr.as_ptr(sc_ext_name)]
+
+    let rq_feat = VkPhysicalDeviceRayQueryFeaturesKHR { ray_query: 1u32 }
+    let as_feat = VkPhysicalDeviceAccelerationStructureFeaturesKHR {
+        p_next: Sdl.raw_addr_rq_feat(rq_feat, 0, std.ffi.CSize.from_u64(0u64))
+        acceleration_structure: 1u32
+    }
+    let bda_feat = VkPhysicalDeviceBufferDeviceAddressFeatures {
+        p_next: Sdl.raw_addr_as_feat(as_feat, 0, std.ffi.CSize.from_u64(0u64))
+        buffer_device_address: 1u32
+    }
+
+    let ext_sc = c"VK_KHR_swapchain"
+    let ext_as = c"VK_KHR_acceleration_structure"
+    let ext_rq = c"VK_KHR_ray_query"
+    let ext_dho = c"VK_KHR_deferred_host_operations"
+    let ext_bda = c"VK_KHR_buffer_device_address"
+    let dev_exts: [u64] = [
+        std.ffi.CStr.as_ptr(ext_sc),
+        std.ffi.CStr.as_ptr(ext_as),
+        std.ffi.CStr.as_ptr(ext_rq),
+        std.ffi.CStr.as_ptr(ext_dho),
+        std.ffi.CStr.as_ptr(ext_bda),
+    ]
     let q_info_ptr: u64 = Sdl.raw_addr_queue(q_infos[0], 0, std.ffi.CSize.from_u64(0u64))
     let dev_info = VkDeviceCreateInfo {
         s_type: VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO
+        p_next: Sdl.raw_addr_bda_feat(bda_feat, 0, std.ffi.CSize.from_u64(0u64))
         queue_create_info_count: q_infos.len().to_u32()
         p_queue_create_infos: q_info_ptr
-        enabled_extension_count: 1u32
+        enabled_extension_count: 5u32
         pp_enabled_extension_names: Sdl.raw_addr_u64(dev_exts, 0, std.ffi.CSize.from_u64(0u64))
     }
     let device: u64 = 0u64
@@ -912,11 +1007,25 @@ priv fn run_app() -> u8 needs { Sdl, Vk, std.sys.Fs, std.sys.Stdio } {
     defer keep(prio)
     defer keep(q_infos)
     defer keep(dev_exts)
+    defer keep(rq_feat)
+    defer keep(as_feat)
+    defer keep(bda_feat)
     if dev_rc != VK_SUCCESS {
         log_err("vkCreateDevice failed: ${dev_rc}")
         return 1u8
     }
     defer Vk.destroy_device(device, 0u64)
+
+    // Load VK_KHR_acceleration_structure device function pointers
+    let fp_create_as = Vk.get_device_proc_addr(device, c"vkCreateAccelerationStructureKHR")
+    let fp_destroy_as = Vk.get_device_proc_addr(device, c"vkDestroyAccelerationStructureKHR")
+    let fp_get_build_sizes = Vk.get_device_proc_addr(device, c"vkGetAccelerationStructureBuildSizesKHR")
+    let fp_cmd_build_as = Vk.get_device_proc_addr(device, c"vkCmdBuildAccelerationStructuresKHR")
+    let fp_get_as_addr = Vk.get_device_proc_addr(device, c"vkGetAccelerationStructureDeviceAddressKHR")
+    if fp_create_as == 0u64 || fp_destroy_as == 0u64 || fp_get_build_sizes == 0u64 || fp_cmd_build_as == 0u64 || fp_get_as_addr == 0u64 {
+        log_err("Failed to load VK_KHR_acceleration_structure function pointers")
+        return 1u8
+    }
 
     let gfx_queue: u64 = 0u64
     let present_queue: u64 = 0u64
@@ -944,84 +1053,32 @@ priv fn run_app() -> u8 needs { Sdl, Vk, std.sys.Fs, std.sys.Stdio } {
     }
     defer Vk.destroy_render_pass(device, render_pass, 0u64)
 
-    // Load SPIR-V shaders
-    let vert_res: Result<std.bytes.Bytes, std.sys.IoError> = try {
-        .Ok(std.sys.Fs.read_regular_bounded("shaders/cornell.vert.spv", 1048576u64)?)
-    } catch {
-        e => .Err(e)
+    // Command pool (needed for BLAS/TLAS build AND per-frame rendering)
+    let pool_info = VkCommandPoolCreateInfo {
+        s_type: VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO
+        flags: VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT
+        queue_family_index: gfx_family
     }
-    let vert_bytes = match (vert_res) {
-        .Ok(b) => b
-        .Err(_) => {
-            log_err("Failed to read shaders/cornell.vert.spv")
-            return 1u8
-        }
-    }
-    let frag_res: Result<std.bytes.Bytes, std.sys.IoError> = try {
-        .Ok(std.sys.Fs.read_regular_bounded("shaders/cornell.frag.spv", 1048576u64)?)
-    } catch {
-        e => .Err(e)
-    }
-    let frag_bytes = match (frag_res) {
-        .Ok(b) => b
-        .Err(_) => {
-            log_err("Failed to read shaders/cornell.frag.spv")
-            return 1u8
-        }
-    }
-
-    let .Some((pipe_layout, pipeline)) = create_graphics_pipeline(
-        device, render_pass, vert_bytes.view_of(), frag_bytes.view_of(),
-    ) else {
-        log_err("create_graphics_pipeline failed")
+    let cmd_pool: u64 = 0u64
+    if Vk.create_command_pool(device, pool_info, 0u64, mut cmd_pool) != VK_SUCCESS {
+        log_err("vkCreateCommandPool failed")
         return 1u8
     }
-    defer Vk.destroy_pipeline(device, pipeline, 0u64)
-    defer Vk.destroy_pipeline_layout(device, pipe_layout, 0u64)
+    defer Vk.destroy_command_pool(device, cmd_pool, 0u64)
 
-    // Load HUD SPIR-V shaders & create HUD overlay pipeline + dynamic vertex buffer
-    let hud_vert_res: Result<std.bytes.Bytes, std.sys.IoError> = try {
-        .Ok(std.sys.Fs.read_regular_bounded("shaders/hud.vert.spv", 1048576u64)?)
-    } catch {
-        e => .Err(e)
+    let alloc_info = VkCommandBufferAllocateInfo {
+        s_type: VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO
+        command_pool: cmd_pool
+        level: VK_COMMAND_BUFFER_LEVEL_PRIMARY
+        command_buffer_count: 1u32
     }
-    let hud_vert_bytes = match (hud_vert_res) {
-        .Ok(b) => b
-        .Err(_) => {
-            log_err("Failed to read shaders/hud.vert.spv")
-            return 1u8
-        }
-    }
-    let hud_frag_res: Result<std.bytes.Bytes, std.sys.IoError> = try {
-        .Ok(std.sys.Fs.read_regular_bounded("shaders/hud.frag.spv", 1048576u64)?)
-    } catch {
-        e => .Err(e)
-    }
-    let hud_frag_bytes = match (hud_frag_res) {
-        .Ok(b) => b
-        .Err(_) => {
-            log_err("Failed to read shaders/hud.frag.spv")
-            return 1u8
-        }
-    }
-    let .Some((hud_layout, hud_pipeline)) = create_hud_pipeline(
-        device, render_pass, hud_vert_bytes.view_of(), hud_frag_bytes.view_of(),
-    ) else {
-        log_err("create_hud_pipeline failed")
+    let cmd_bufs: Vec<u64> = Vec.new()
+    cmd_bufs.push(0u64)
+    if Vk.allocate_command_buffers(device, alloc_info, mut cmd_bufs) != VK_SUCCESS {
+        log_err("vkAllocateCommandBuffers failed")
         return 1u8
     }
-    defer Vk.destroy_pipeline(device, hud_pipeline, 0u64)
-    defer Vk.destroy_pipeline_layout(device, hud_layout, 0u64)
-
-    let .Some((hud_vbuf, hud_vmem, hud_mapped)) = create_dynamic_vertex_buffer(
-        device, mem_props, HUD_MAX_BYTES,
-    ) else {
-        log_err("Failed to create HUD vertex buffer")
-        return 1u8
-    }
-    defer Vk.free_memory(device, hud_vmem, 0u64)
-    defer Vk.destroy_buffer(device, hud_vbuf, 0u64)
-    defer Vk.unmap_memory(device, hud_vmem)
+    let cmd: u64 = cmd_bufs[0]
 
     // Load Cornell box mesh from models/cornell-box.obj
     let mesh_res: Result<Mesh, std.sys.IoError> = try {
@@ -1045,19 +1102,402 @@ priv fn run_app() -> u8 needs { Sdl, Vk, std.sys.Fs, std.sys.Stdio } {
     let span_y: f32 = mesh.bounds_max.y - mesh.bounds_min.y
     let cam_dist: f32 = span_y * 1.85
 
-    let .Some((vbuf, vmem)) = create_buffer_with_data(device, mem_props, vbytes.view_of(), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT) else {
+    let .Some((vbuf, vmem)) = create_buffer_with_data(device, mem_props, vbytes.view_of(), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, false) else {
         log_err("Failed to create vertex buffer")
         return 1u8
     }
     defer Vk.free_memory(device, vmem, 0u64)
     defer Vk.destroy_buffer(device, vbuf, 0u64)
 
-    let .Some((ibuf, imem)) = create_buffer_with_data(device, mem_props, ibytes.view_of(), VK_BUFFER_USAGE_INDEX_BUFFER_BIT) else {
+    let .Some((ibuf, imem)) = create_buffer_with_data(device, mem_props, ibytes.view_of(), VK_BUFFER_USAGE_INDEX_BUFFER_BIT, false) else {
         log_err("Failed to create index buffer")
         return 1u8
     }
     defer Vk.free_memory(device, imem, 0u64)
     defer Vk.destroy_buffer(device, ibuf, 0u64)
+
+    // Build occluder buffers (non-emissive triangles only) and BLAS + TLAS
+    let occ = build_occluder_data(mesh.vertices.view_of(), mesh.indices.view_of())
+    let rt_input_usage: u32 = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT
+    let .Some((rt_vbuf, rt_vmem)) = create_buffer_with_data(device, mem_props, occ.pos_bytes.view_of(), rt_input_usage, true) else {
+        log_err("Failed to create RT vertex buffer")
+        return 1u8
+    }
+    defer Vk.free_memory(device, rt_vmem, 0u64)
+    defer Vk.destroy_buffer(device, rt_vbuf, 0u64)
+
+    let .Some((rt_ibuf, rt_imem)) = create_buffer_with_data(device, mem_props, occ.idx_bytes.view_of(), rt_input_usage, true) else {
+        log_err("Failed to create RT index buffer")
+        return 1u8
+    }
+    defer Vk.free_memory(device, rt_imem, 0u64)
+    defer Vk.destroy_buffer(device, rt_ibuf, 0u64)
+
+    let rt_vaddr = Vk.get_buffer_device_address(device, VkBufferDeviceAddressInfo { buffer: rt_vbuf })
+    let rt_iaddr = Vk.get_buffer_device_address(device, VkBufferDeviceAddressInfo { buffer: rt_ibuf })
+
+    let blas_geoms: [VkAccelerationStructureGeometryKHR] = [
+        VkAccelerationStructureGeometryKHR {
+            geometry_type: VK_GEOMETRY_TYPE_TRIANGLES_KHR
+            tri_s_type: VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR
+            tri_vertex_format: VK_FORMAT_R32G32B32_SFLOAT
+            tri_vertex_data: rt_vaddr
+            tri_vertex_stride: 12u64
+            tri_max_vertex: occ.vertex_count - 1u32
+            tri_index_type: VK_INDEX_TYPE_UINT32
+            tri_index_data: rt_iaddr
+            flags: VK_GEOMETRY_OPAQUE_BIT_KHR
+        },
+    ]
+    let blas_size_query = VkAccelerationStructureBuildGeometryInfoKHR {
+        as_type: VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR
+        flags: VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR
+        mode: VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR
+        geometry_count: 1u32
+        p_geometries: Sdl.raw_addr_as_geom(blas_geoms, 0, std.ffi.CSize.from_u64(0u64))
+    }
+    let blas_max_prims: [u32] = [occ.tri_count]
+    let blas_sizes = VkAccelerationStructureBuildSizesInfoKHR {}
+    VkRt.get_acceleration_structure_build_sizes(
+        fp_get_build_sizes, device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR,
+        blas_size_query, blas_max_prims, mut blas_sizes,
+    )
+
+    let as_buf_usage: u32 = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT
+    let .Some((blas_buf, blas_mem)) = create_bda_buffer(device, mem_props, blas_sizes.acceleration_structure_size, as_buf_usage, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) else {
+        log_err("Failed to create BLAS buffer")
+        return 1u8
+    }
+    defer Vk.free_memory(device, blas_mem, 0u64)
+    defer Vk.destroy_buffer(device, blas_buf, 0u64)
+
+    let blas: u64 = 0u64
+    let blas_ci = VkAccelerationStructureCreateInfoKHR {
+        buffer: blas_buf
+        size: blas_sizes.acceleration_structure_size
+        as_type: VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR
+    }
+    if VkRt.create_acceleration_structure(fp_create_as, device, blas_ci, 0u64, mut blas) != VK_SUCCESS {
+        log_err("vkCreateAccelerationStructureKHR (BLAS) failed")
+        return 1u8
+    }
+    defer VkRt.destroy_acceleration_structure(fp_destroy_as, device, blas, 0u64)
+
+    let scratch_usage: u32 = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT
+    let .Some((blas_scratch, blas_scratch_mem)) = create_bda_buffer(device, mem_props, blas_sizes.build_scratch_size, scratch_usage, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) else {
+        log_err("Failed to create BLAS scratch buffer")
+        return 1u8
+    }
+    defer Vk.free_memory(device, blas_scratch_mem, 0u64)
+    defer Vk.destroy_buffer(device, blas_scratch, 0u64)
+    let blas_scratch_addr = Vk.get_buffer_device_address(device, VkBufferDeviceAddressInfo { buffer: blas_scratch })
+
+    let blas_build_info: [VkAccelerationStructureBuildGeometryInfoKHR] = [
+        VkAccelerationStructureBuildGeometryInfoKHR {
+            as_type: VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR
+            flags: VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR
+            mode: VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR
+            dst_as: blas
+            geometry_count: 1u32
+            p_geometries: Sdl.raw_addr_as_geom(blas_geoms, 0, std.ffi.CSize.from_u64(0u64))
+            scratch_data: blas_scratch_addr
+        },
+    ]
+    let blas_ranges: [VkAccelerationStructureBuildRangeInfoKHR] = [
+        VkAccelerationStructureBuildRangeInfoKHR { primitive_count: occ.tri_count },
+    ]
+    let blas_pp_ranges: [u64] = [Sdl.raw_addr_as_range(blas_ranges, 0, std.ffi.CSize.from_u64(0u64))]
+
+    // Build BLAS on GPU
+    let _ = Vk.reset_command_buffer(cmd, 0u32)
+    let _ = Vk.begin_command_buffer(cmd, VkCommandBufferBeginInfo {
+        s_type: VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO
+        flags: VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT
+    })
+    VkRt.cmd_build_acceleration_structures(fp_cmd_build_as, cmd, 1u32, blas_build_info, blas_pp_ranges)
+    let mem_bar = [VkMemoryBarrier {
+        src_access_mask: VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR
+        dst_access_mask: VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR
+    }]
+    Vk.cmd_pipeline_barrier(
+        cmd,
+        VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
+        VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
+        0u32, 1u32, mem_bar, 0u32, 0u64, 0u32, 0u64,
+    )
+    let _ = Vk.end_command_buffer(cmd)
+    let blas_cmds: [u64] = [cmd]
+    let _ = Vk.queue_submit(gfx_queue, 1u32, [VkSubmitInfo {
+        s_type: VK_STRUCTURE_TYPE_SUBMIT_INFO
+        command_buffer_count: 1u32
+        p_command_buffers: Sdl.raw_addr_u64(blas_cmds, 0, std.ffi.CSize.from_u64(0u64))
+    }], 0u64)
+    let _ = Vk.device_wait_idle(device)
+    defer keep(blas_geoms)
+    defer keep(blas_ranges)
+    defer keep(blas_cmds)
+
+    let blas_addr = VkRt.get_acceleration_structure_device_address(
+        fp_get_as_addr, device,
+        VkAccelerationStructureDeviceAddressInfoKHR { acceleration_structure: blas },
+    )
+
+    // Create instance buffer & TLAS
+    let inst = VkAccelerationStructureInstanceKHR {
+        acceleration_structure_reference: blas_addr
+    }
+    let inst_bytes: Vec<u8> = Vec.with_capacity(64u64)
+    for _ in 0..64u64 { inst_bytes.push(0u8) }
+    let inst_ptr: u64 = Sdl.raw_addr_as_inst(inst, 0, std.ffi.CSize.from_u64(0u64))
+    let .Some((inst_buf, inst_mem)) = create_bda_buffer(device, mem_props, 64u64, rt_input_usage, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) else {
+        log_err("Failed to create TLAS instance buffer")
+        return 1u8
+    }
+    defer Vk.free_memory(device, inst_mem, 0u64)
+    defer Vk.destroy_buffer(device, inst_buf, 0u64)
+    let inst_mapped: u64 = 0u64
+    let _ = Vk.map_memory(device, inst_mem, 0u64, 64u64, 0u32, mut inst_mapped)
+    // Copy the 64-byte VkAccelerationStructureInstanceKHR struct
+    let inst_fields_u32: [f32; 12] = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0]
+    let inst_pack: Vec<u8> = Vec.with_capacity(64u64)
+    for f in inst_fields_u32 {
+        let bits = f.to_bits()
+        inst_pack.push((bits & 255u32).to_u8())
+        inst_pack.push(((bits >> 8u32) & 255u32).to_u8())
+        inst_pack.push(((bits >> 16u32) & 255u32).to_u8())
+        inst_pack.push(((bits >> 24u32) & 255u32).to_u8())
+    }
+    let mask_val: u32 = 4278190080u32 // 0xFF << 24
+    inst_pack.push((mask_val & 255u32).to_u8())
+    inst_pack.push(((mask_val >> 8u32) & 255u32).to_u8())
+    inst_pack.push(((mask_val >> 16u32) & 255u32).to_u8())
+    inst_pack.push(((mask_val >> 24u32) & 255u32).to_u8())
+    for _ in 0..4u64 { inst_pack.push(0u8) }
+    for b in 0..8u64 {
+        let shift: u64 = b * 8u64
+        inst_pack.push(((blas_addr >> shift) & 255u64).to_u8())
+    }
+    let _ = Sdl.memcpy_to_raw(inst_mapped, inst_pack.view_of(), std.ffi.CSize.from_u64(64u64))
+    Vk.unmap_memory(device, inst_mem)
+    defer keep(inst_ptr)
+    let inst_addr = Vk.get_buffer_device_address(device, VkBufferDeviceAddressInfo { buffer: inst_buf })
+
+    // VkAccelerationStructureGeometryInstancesDataKHR laid into the union fields of VkAccelerationStructureGeometryKHR:
+    // tri_s_type @24, tri_p_next @32, tri_vertex_format (= arrayOfPointers=0) @40, tri_vertex_data (= inst_addr) @48
+    let tlas_geoms: [VkAccelerationStructureGeometryKHR] = [
+        VkAccelerationStructureGeometryKHR {
+            geometry_type: VK_GEOMETRY_TYPE_INSTANCES_KHR
+            tri_s_type: VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_INSTANCES_DATA_KHR
+            tri_p_next: 0u64
+            tri_vertex_format: 0u32
+            tri_vertex_data: inst_addr
+        },
+    ]
+    let tlas_size_query = VkAccelerationStructureBuildGeometryInfoKHR {
+        as_type: VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR
+        flags: VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR
+        mode: VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR
+        geometry_count: 1u32
+        p_geometries: Sdl.raw_addr_as_geom(tlas_geoms, 0, std.ffi.CSize.from_u64(0u64))
+    }
+    let tlas_max_prims: [u32] = [1u32]
+    let tlas_sizes = VkAccelerationStructureBuildSizesInfoKHR {}
+    VkRt.get_acceleration_structure_build_sizes(
+        fp_get_build_sizes, device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR,
+        tlas_size_query, tlas_max_prims, mut tlas_sizes,
+    )
+
+    let .Some((tlas_buf, tlas_mem)) = create_bda_buffer(device, mem_props, tlas_sizes.acceleration_structure_size, as_buf_usage, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) else {
+        log_err("Failed to create TLAS buffer")
+        return 1u8
+    }
+    defer Vk.free_memory(device, tlas_mem, 0u64)
+    defer Vk.destroy_buffer(device, tlas_buf, 0u64)
+
+    let tlas: u64 = 0u64
+    let tlas_ci = VkAccelerationStructureCreateInfoKHR {
+        buffer: tlas_buf
+        size: tlas_sizes.acceleration_structure_size
+        as_type: VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR
+    }
+    if VkRt.create_acceleration_structure(fp_create_as, device, tlas_ci, 0u64, mut tlas) != VK_SUCCESS {
+        log_err("vkCreateAccelerationStructureKHR (TLAS) failed")
+        return 1u8
+    }
+    defer VkRt.destroy_acceleration_structure(fp_destroy_as, device, tlas, 0u64)
+
+    let .Some((tlas_scratch, tlas_scratch_mem)) = create_bda_buffer(device, mem_props, tlas_sizes.build_scratch_size, scratch_usage, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) else {
+        log_err("Failed to create TLAS scratch buffer")
+        return 1u8
+    }
+    defer Vk.free_memory(device, tlas_scratch_mem, 0u64)
+    defer Vk.destroy_buffer(device, tlas_scratch, 0u64)
+    let tlas_scratch_addr = Vk.get_buffer_device_address(device, VkBufferDeviceAddressInfo { buffer: tlas_scratch })
+
+    let tlas_build_info: [VkAccelerationStructureBuildGeometryInfoKHR] = [
+        VkAccelerationStructureBuildGeometryInfoKHR {
+            as_type: VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR
+            flags: VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR
+            mode: VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR
+            dst_as: tlas
+            geometry_count: 1u32
+            p_geometries: Sdl.raw_addr_as_geom(tlas_geoms, 0, std.ffi.CSize.from_u64(0u64))
+            scratch_data: tlas_scratch_addr
+        },
+    ]
+    let tlas_ranges: [VkAccelerationStructureBuildRangeInfoKHR] = [
+        VkAccelerationStructureBuildRangeInfoKHR { primitive_count: 1u32 },
+    ]
+    let tlas_pp_ranges: [u64] = [Sdl.raw_addr_as_range(tlas_ranges, 0, std.ffi.CSize.from_u64(0u64))]
+
+    let _ = Vk.reset_command_buffer(cmd, 0u32)
+    let _ = Vk.begin_command_buffer(cmd, VkCommandBufferBeginInfo {
+        s_type: VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO
+        flags: VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT
+    })
+    VkRt.cmd_build_acceleration_structures(fp_cmd_build_as, cmd, 1u32, tlas_build_info, tlas_pp_ranges)
+    let _ = Vk.end_command_buffer(cmd)
+    let tlas_cmds: [u64] = [cmd]
+    let _ = Vk.queue_submit(gfx_queue, 1u32, [VkSubmitInfo {
+        s_type: VK_STRUCTURE_TYPE_SUBMIT_INFO
+        command_buffer_count: 1u32
+        p_command_buffers: Sdl.raw_addr_u64(tlas_cmds, 0, std.ffi.CSize.from_u64(0u64))
+    }], 0u64)
+    let _ = Vk.device_wait_idle(device)
+    defer keep(tlas_geoms)
+    defer keep(tlas_ranges)
+    defer keep(tlas_cmds)
+
+    // Descriptor set binding topLevelAS at set = 0, binding = 0
+    let dsl_binding = VkDescriptorSetLayoutBinding {
+        binding: 0u32
+        descriptor_type: VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR
+        descriptor_count: 1u32
+        stage_flags: VK_SHADER_STAGE_FRAGMENT_BIT
+    }
+    let dsl_info = VkDescriptorSetLayoutCreateInfo {
+        s_type: VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO
+        binding_count: 1u32
+        p_bindings: Sdl.raw_addr_dsl_binding(dsl_binding, 0, std.ffi.CSize.from_u64(0u64))
+    }
+    let rt_dsl: u64 = 0u64
+    let dsl_rc = Vk.create_descriptor_set_layout(device, dsl_info, 0u64, mut rt_dsl)
+    defer keep(dsl_binding)
+    if dsl_rc != VK_SUCCESS {
+        log_err("Failed to create RT descriptor set layout")
+        return 1u8
+    }
+    defer Vk.destroy_descriptor_set_layout(device, rt_dsl, 0u64)
+
+    let pool_size = VkDescriptorPoolSize {
+        descriptor_type: VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR
+        descriptor_count: 1u32
+    }
+    let dp_info = VkDescriptorPoolCreateInfo {
+        s_type: VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO
+        max_sets: 1u32
+        pool_size_count: 1u32
+        p_pool_sizes: Sdl.raw_addr_pool_size(pool_size, 0, std.ffi.CSize.from_u64(0u64))
+    }
+    let desc_pool: u64 = 0u64
+    let dp_rc = Vk.create_descriptor_pool(device, dp_info, 0u64, mut desc_pool)
+    defer keep(pool_size)
+    if dp_rc != VK_SUCCESS {
+        log_err("Failed to create RT descriptor pool")
+        return 1u8
+    }
+    defer Vk.destroy_descriptor_pool(device, desc_pool, 0u64)
+
+    let alloc_dsls: [u64] = [rt_dsl]
+    let ds_alloc = VkDescriptorSetAllocateInfo {
+        s_type: VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO
+        descriptor_pool: desc_pool
+        descriptor_set_count: 1u32
+        p_set_layouts: Sdl.raw_addr_u64(alloc_dsls, 0, std.ffi.CSize.from_u64(0u64))
+    }
+    let rt_sets: Vec<u64> = Vec.new()
+    rt_sets.push(0u64)
+    let ds_rc = Vk.allocate_descriptor_sets(device, ds_alloc, mut rt_sets)
+    defer keep(alloc_dsls)
+    if ds_rc != VK_SUCCESS {
+        log_err("Failed to allocate RT descriptor set")
+        return 1u8
+    }
+    let rt_desc_set: u64 = rt_sets[0]
+
+    let tlas_arr: [u64] = [tlas]
+    let write_as = VkWriteDescriptorSetAccelerationStructureKHR {
+        acceleration_structure_count: 1u32
+        p_acceleration_structures: Sdl.raw_addr_u64(tlas_arr, 0, std.ffi.CSize.from_u64(0u64))
+    }
+    let writes: [VkWriteDescriptorSet] = [
+        VkWriteDescriptorSet {
+            s_type: VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET
+            p_next: Sdl.raw_addr_write_as(write_as, 0, std.ffi.CSize.from_u64(0u64))
+            dst_set: rt_desc_set
+            dst_binding: 0u32
+            descriptor_count: 1u32
+            descriptor_type: VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR
+        },
+    ]
+    Vk.update_descriptor_sets(device, 1u32, writes, 0u32, 0u64)
+    defer keep(tlas_arr)
+    defer keep(write_as)
+
+    // Load SPIR-V shaders & create pipelines
+    let vert_res: Result<std.bytes.Bytes, std.sys.IoError> = try {
+        .Ok(std.sys.Fs.read_regular_bounded("shaders/cornell.vert.spv", 1048576u64)?)
+    } catch { e => .Err(e) }
+    let .Ok(vert_bytes) = vert_res else {
+        log_err("Failed to read shaders/cornell.vert.spv")
+        return 1u8
+    }
+    let frag_res: Result<std.bytes.Bytes, std.sys.IoError> = try {
+        .Ok(std.sys.Fs.read_regular_bounded("shaders/cornell.frag.spv", 1048576u64)?)
+    } catch { e => .Err(e) }
+    let .Ok(frag_bytes) = frag_res else {
+        log_err("Failed to read shaders/cornell.frag.spv")
+        return 1u8
+    }
+    let .Some((pipe_layout, pipeline)) = create_graphics_pipeline(
+        device, render_pass, rt_dsl, vert_bytes.view_of(), frag_bytes.view_of(),
+    ) else {
+        log_err("create_graphics_pipeline failed")
+        return 1u8
+    }
+    defer Vk.destroy_pipeline(device, pipeline, 0u64)
+    defer Vk.destroy_pipeline_layout(device, pipe_layout, 0u64)
+
+    let hud_vert_res: Result<std.bytes.Bytes, std.sys.IoError> = try {
+        .Ok(std.sys.Fs.read_regular_bounded("shaders/hud.vert.spv", 1048576u64)?)
+    } catch { e => .Err(e) }
+    let .Ok(hud_vert_bytes) = hud_vert_res else {
+        log_err("Failed to read shaders/hud.vert.spv")
+        return 1u8
+    }
+    let hud_frag_res: Result<std.bytes.Bytes, std.sys.IoError> = try {
+        .Ok(std.sys.Fs.read_regular_bounded("shaders/hud.frag.spv", 1048576u64)?)
+    } catch { e => .Err(e) }
+    let .Ok(hud_frag_bytes) = hud_frag_res else {
+        log_err("Failed to read shaders/hud.frag.spv")
+        return 1u8
+    }
+    let .Some((hud_layout, hud_pipeline)) = create_hud_pipeline(
+        device, render_pass, hud_vert_bytes.view_of(), hud_frag_bytes.view_of(),
+    ) else {
+        log_err("create_hud_pipeline failed")
+        return 1u8
+    }
+    defer Vk.destroy_pipeline(device, hud_pipeline, 0u64)
+    defer Vk.destroy_pipeline_layout(device, hud_layout, 0u64)
+
+    let .Some((hud_vbuf, hud_vmem, hud_mapped)) = create_dynamic_vertex_buffer(device, mem_props, HUD_MAX_BYTES) else {
+        log_err("Failed to create HUD vertex buffer")
+        return 1u8
+    }
+    defer Vk.free_memory(device, hud_vmem, 0u64)
+    defer Vk.destroy_buffer(device, hud_vbuf, 0u64)
+    defer Vk.unmap_memory(device, hud_vmem)
 
     // Initial swapchain
     let win_w: i32 = 1024
@@ -1071,35 +1511,6 @@ priv fn run_app() -> u8 needs { Sdl, Vk, std.sys.Fs, std.sys.Stdio } {
         log_err("create_swapchain_state failed")
         return 1u8
     }
-
-    // Command pool & buffer
-    let pool_info = VkCommandPoolCreateInfo {
-        s_type: VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO
-        flags: VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT
-        queue_family_index: gfx_family
-    }
-    let cmd_pool: u64 = 0u64
-    if Vk.create_command_pool(device, pool_info, 0u64, mut cmd_pool) != VK_SUCCESS {
-        destroy_swapchain_state(device, move sc)
-        log_err("vkCreateCommandPool failed")
-        return 1u8
-    }
-    defer Vk.destroy_command_pool(device, cmd_pool, 0u64)
-
-    let alloc_info = VkCommandBufferAllocateInfo {
-        s_type: VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO
-        command_pool: cmd_pool
-        level: VK_COMMAND_BUFFER_LEVEL_PRIMARY
-        command_buffer_count: 1u32
-    }
-    let cmd_bufs: Vec<u64> = Vec.new()
-    cmd_bufs.push(0u64)
-    if Vk.allocate_command_buffers(device, alloc_info, mut cmd_bufs) != VK_SUCCESS {
-        destroy_swapchain_state(device, move sc)
-        log_err("vkAllocateCommandBuffers failed")
-        return 1u8
-    }
-    let cmd: u64 = cmd_bufs[0]
 
     // Sync objects
     let sem_info = VkSemaphoreCreateInfo { s_type: VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO }
@@ -1117,7 +1528,7 @@ priv fn run_app() -> u8 needs { Sdl, Vk, std.sys.Fs, std.sys.Stdio } {
     defer Vk.destroy_semaphore(device, render_done_sem, 0u64)
     defer Vk.destroy_semaphore(device, img_avail_sem, 0u64)
 
-    log_out("Cornell box ready! Controls: Esc=quit, Space=toggle orbit, R=reset camera, Left-drag=orbit")
+    log_out("Cornell box (VK_KHR_ray_query) ready! Controls: Esc=quit, Space=toggle orbit, R=reset camera, Left-drag=orbit")
 
     let event_buf: Vec<u8> = Vec.with_capacity(128u64)
     for _ in 0..128u64 { event_buf.push(0u8) }
@@ -1180,9 +1591,7 @@ priv fn run_app() -> u8 needs { Sdl, Vk, std.sys.Fs, std.sys.Stdio } {
             disp_ft_ms = dt * 1000.0
             disp_fps = 1.0 / dt
         }
-        if auto_orbit {
-            yaw = yaw + dt * 0.45
-        }
+        if auto_orbit { yaw = yaw + dt * 0.45 }
 
         if need_recreate {
             let _ = Vk.device_wait_idle(device)
@@ -1220,8 +1629,7 @@ priv fn run_app() -> u8 needs { Sdl, Vk, std.sys.Fs, std.sys.Stdio } {
         let _ = Vk.reset_fences(device, 1u32, fences)
 
         let _ = Vk.reset_command_buffer(cmd, 0u32)
-        let begin_info = VkCommandBufferBeginInfo { s_type: VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO }
-        let _ = Vk.begin_command_buffer(cmd, begin_info)
+        let _ = Vk.begin_command_buffer(cmd, VkCommandBufferBeginInfo { s_type: VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO })
 
         let clears: [VkClearValue] = [
             VkClearValue { a: 0.02, b: 0.02, c: 0.025, d: 1.0 },
@@ -1231,10 +1639,7 @@ priv fn run_app() -> u8 needs { Sdl, Vk, std.sys.Fs, std.sys.Stdio } {
             s_type: VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO
             render_pass
             framebuffer: sc.framebuffers[image_index.to_u64()]
-            render_area: VkRect2D {
-                offset: VkOffset2D { x: 0, y: 0 }
-                extent: sc.extent
-            }
+            render_area: VkRect2D { offset: VkOffset2D { x: 0, y: 0 }, extent: sc.extent }
             clear_value_count: 2u32
             p_clear_values: Sdl.raw_addr_clears(clears, 0, std.ffi.CSize.from_u64(0u64))
         }
@@ -1242,37 +1647,22 @@ priv fn run_app() -> u8 needs { Sdl, Vk, std.sys.Fs, std.sys.Stdio } {
         defer keep(clears)
 
         Vk.cmd_bind_pipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline)
-
         let viewports: [VkViewport] = [
-            VkViewport {
-                x: 0.0
-                y: 0.0
-                width: sc.extent.width.to_f32()
-                height: sc.extent.height.to_f32()
-                min_depth: 0.0
-                max_depth: 1.0
-            },
+            VkViewport { x: 0.0, y: 0.0, width: sc.extent.width.to_f32(), height: sc.extent.height.to_f32(), min_depth: 0.0, max_depth: 1.0 },
         ]
         Vk.cmd_set_viewport(cmd, 0u32, 1u32, viewports)
-
         let scissors: [VkRect2D] = [
-            VkRect2D {
-                offset: VkOffset2D { x: 0, y: 0 }
-                extent: sc.extent
-            },
+            VkRect2D { offset: VkOffset2D { x: 0, y: 0 }, extent: sc.extent },
         ]
         Vk.cmd_set_scissor(cmd, 0u32, 1u32, scissors)
 
-        // Camera orbiting the center of the loaded Cornell box OBJ
         let cx: f32 = target.x + cam_dist * (yaw.sin() * pitch.cos())
         let cy: f32 = target.y + cam_dist * pitch.sin()
         let cz: f32 = target.z + cam_dist * (yaw.cos() * pitch.cos())
         let cam_pos = math.Vec3.new(cx, cy, cz)
-
         let aspect: f32 = sc.extent.width.to_f32() / sc.extent.height.to_f32()
         let view_mat = math.Mat4.look_at_rh(cam_pos, target, math.Vec3.Y)
         let proj_mat = math.Mat4.perspective_rh_zo(0.68, aspect, 0.1, 100.0)
-        // Flip Y for Vulkan clip space
         let proj_vk = math.Mat4 {
             x_axis: proj_mat.x_axis
             y_axis: math.Vec4 { x: proj_mat.y_axis.x, y: -proj_mat.y_axis.y, z: proj_mat.y_axis.z, w: proj_mat.y_axis.w }
@@ -1280,12 +1670,9 @@ priv fn run_app() -> u8 needs { Sdl, Vk, std.sys.Fs, std.sys.Stdio } {
             w_axis: proj_mat.w_axis
         }
         let mvp = math.Mat4.mul(proj_vk, view_mat)
-        let push = mat4_to_push(mvp, cam_pos)
-
-        Vk.cmd_push_constants(
-            cmd, pipe_layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
-            0u32, 80u32, push,
-        )
+        let bind_sets: [u64] = [rt_desc_set]
+        Vk.cmd_bind_descriptor_sets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe_layout, 0u32, 1u32, bind_sets, 0u32, 0u64)
+        Vk.cmd_push_constants(cmd, pipe_layout, VK_SHADER_STAGE_VERTEX_BIT, 0u32, 64u32, mat4_to_push(mvp))
 
         let vbufs: [u64] = [vbuf]
         let voffs: [u64] = [0u64]
@@ -1294,9 +1681,7 @@ priv fn run_app() -> u8 needs { Sdl, Vk, std.sys.Fs, std.sys.Stdio } {
         Vk.cmd_draw_indexed(cmd, index_count, 1u32, 0u32, 0, 0u32)
 
         // Top-right FPS & frametime HUD overlay
-        let hud_verts = build_hud_vertices(
-            sc.extent.width.to_f32(), sc.extent.height.to_f32(), disp_fps, disp_ft_ms,
-        )
+        let hud_verts = build_hud_vertices(sc.extent.width.to_f32(), sc.extent.height.to_f32(), disp_fps, disp_ft_ms)
         let hud_bytes = hud_vertices_to_bytes(hud_verts.view_of())
         let hud_copy_len: u64 = if hud_bytes.len() > HUD_MAX_BYTES { HUD_MAX_BYTES } else { hud_bytes.len() }
         let hud_vert_count: u32 = (hud_copy_len / 24u64).to_u32()
@@ -1358,17 +1743,24 @@ priv fn run_app() -> u8 needs { Sdl, Vk, std.sys.Fs, std.sys.Stdio } {
 }
 
 pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio } {
-    provide { Sdl } {
-        provide { Vk } {
-            run_app()
+    provide { std.Unsafe } {
+        provide { Sdl } {
+            provide { Vk } {
+                provide { VkRt } {
+                    run_app()
+                }
+            }
         }
     }
 }
 
 test "abi struct sizes" {
     assert std.mem.size_of<Vertex>() == 40u64
-    assert std.mem.size_of<PushConstants>() == 80u64
+    assert std.mem.size_of<PushConstants>() == 64u64
     assert std.mem.size_of<VkExtent2D>() == 8u64
     assert std.mem.size_of<VkExtent3D>() == 12u64
     assert std.mem.size_of<VkClearValue>() == 16u64
+    assert std.mem.size_of<VkAccelerationStructureGeometryKHR>() == 96u64
+    assert std.mem.size_of<VkAccelerationStructureInstanceKHR>() == 64u64
+    assert std.mem.size_of<VkExtensionProperties>() == 260u64
 }

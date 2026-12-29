@@ -6,7 +6,7 @@ Package {
         Dep { name: "math", source: .Blood }
     ]
     ffi: Ffi {
-        symbols: ["vk*", "SDL_*"]
+        symbols: ["vk*", "SDL_*", "@indirect"]
         linux: Link {
             libs: ["vulkan", "SDL3"]
         }

@@ -277,6 +277,43 @@ pub fn indices_to_bytes(idxs: [u32]) -> Vec<u8> {
     out
 }
 
+pub struct OccluderData {
+    pos_bytes: Vec<u8>
+    idx_bytes: Vec<u8>
+    vertex_count: u32
+    tri_count: u32
+}
+
+pub fn build_occluder_data(verts: [Vertex], idxs: [u32]) -> OccluderData {
+    let pos_bytes: Vec<u8> = Vec.with_capacity(verts.len() * 12u64)
+    let idx_bytes: Vec<u8> = Vec.with_capacity(idxs.len() * 4u64)
+    let out_v: u32 = 0u32
+    let tri_count: u32 = 0u32
+    let tri_total: u64 = idxs.len() / 3u64
+    for t in 0..tri_total {
+        let i0 = idxs[t * 3u64].to_u64()
+        let i1 = idxs[t * 3u64 + 1u64].to_u64()
+        let i2 = idxs[t * 3u64 + 2u64].to_u64()
+        let v0 = verts[i0]
+        let v1 = verts[i1]
+        let v2 = verts[i2]
+        // Skip emissive light quad so it never occludes itself
+        if v0.emissive > 0.5 || v1.emissive > 0.5 || v2.emissive > 0.5 {
+            continue
+        }
+        let tri_verts: [Vertex; 3] = [v0, v1, v2]
+        for tv in tri_verts {
+            push_u32_le(mut pos_bytes, tv.px.to_bits())
+            push_u32_le(mut pos_bytes, tv.py.to_bits())
+            push_u32_le(mut pos_bytes, tv.pz.to_bits())
+            push_u32_le(mut idx_bytes, out_v)
+            out_v = out_v + 1u32
+        }
+        tri_count = tri_count + 1u32
+    }
+    OccluderData { pos_bytes, idx_bytes, vertex_count: out_v, tri_count }
+}
+
 test "parse_obj loads cornell-box.obj" {
     let mesh = provide { std.sys.SystemFs } {
         load_cornell_box("models/cornell-box.obj")?

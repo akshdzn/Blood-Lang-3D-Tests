@@ -27,7 +27,7 @@ pub extern service Sdl {
     fn raw_addr_att_desc(@ptr p: [VkAttachmentDescription], c: i32, len: std.ffi.CSize) -> u64 = "SDL_memset"
     fn raw_addr_att_ref(p: VkAttachmentReference, c: i32, len: std.ffi.CSize) -> u64 = "SDL_memset"
     fn raw_addr_subpass(p: VkSubpassDescription, c: i32, len: std.ffi.CSize) -> u64 = "SDL_memset"
-    fn raw_addr_dep(p: VkSubpassDependency, c: i32, len: std.ffi.CSize) -> u64 = "SDL_memset"
+    fn raw_addr_dep(@ptr p: [VkSubpassDependency], c: i32, len: std.ffi.CSize) -> u64 = "SDL_memset"
     fn raw_addr_stages(@ptr p: [VkPipelineShaderStageCreateInfo], c: i32, len: std.ffi.CSize) -> u64 = "SDL_memset"
     fn raw_addr_bind(p: VkVertexInputBindingDescription, c: i32, len: std.ffi.CSize) -> u64 = "SDL_memset"
     fn raw_addr_attrs(@ptr p: [VkVertexInputAttributeDescription], c: i32, len: std.ffi.CSize) -> u64 = "SDL_memset"
@@ -41,6 +41,17 @@ pub extern service Sdl {
     fn raw_addr_cb(p: VkPipelineColorBlendStateCreateInfo, c: i32, len: std.ffi.CSize) -> u64 = "SDL_memset"
     fn raw_addr_dyn(p: VkPipelineDynamicStateCreateInfo, c: i32, len: std.ffi.CSize) -> u64 = "SDL_memset"
     fn raw_addr_clears(@ptr p: [VkClearValue], c: i32, len: std.ffi.CSize) -> u64 = "SDL_memset"
+    fn raw_addr_dsl_binding(p: VkDescriptorSetLayoutBinding, c: i32, len: std.ffi.CSize) -> u64 = "SDL_memset"
+    fn raw_addr_pool_size(p: VkDescriptorPoolSize, c: i32, len: std.ffi.CSize) -> u64 = "SDL_memset"
+    fn raw_addr_desc_img(p: VkDescriptorImageInfo, c: i32, len: std.ffi.CSize) -> u64 = "SDL_memset"
+    fn raw_addr_bda_feat(p: VkPhysicalDeviceBufferDeviceAddressFeatures, c: i32, len: std.ffi.CSize) -> u64 = "SDL_memset"
+    fn raw_addr_as_feat(p: VkPhysicalDeviceAccelerationStructureFeaturesKHR, c: i32, len: std.ffi.CSize) -> u64 = "SDL_memset"
+    fn raw_addr_rq_feat(p: VkPhysicalDeviceRayQueryFeaturesKHR, c: i32, len: std.ffi.CSize) -> u64 = "SDL_memset"
+    fn raw_addr_alloc_flags(p: VkMemoryAllocateFlagsInfo, c: i32, len: std.ffi.CSize) -> u64 = "SDL_memset"
+    fn raw_addr_as_geom(@ptr p: [VkAccelerationStructureGeometryKHR], c: i32, len: std.ffi.CSize) -> u64 = "SDL_memset"
+    fn raw_addr_as_range(@ptr p: [VkAccelerationStructureBuildRangeInfoKHR], c: i32, len: std.ffi.CSize) -> u64 = "SDL_memset"
+    fn raw_addr_as_inst(p: VkAccelerationStructureInstanceKHR, c: i32, len: std.ffi.CSize) -> u64 = "SDL_memset"
+    fn raw_addr_write_as(p: VkWriteDescriptorSetAccelerationStructureKHR, c: i32, len: std.ffi.CSize) -> u64 = "SDL_memset"
 }
 
 pub extern service Vk {
@@ -48,6 +59,10 @@ pub extern service Vk {
     fn create_instance(info: VkInstanceCreateInfo, allocator: u64, mut instance: u64) -> i32 = "vkCreateInstance"
     fn destroy_instance(instance: u64, allocator: u64) = "vkDestroyInstance"
     fn enumerate_physical_devices(instance: u64, mut count: u32, @ptr devices: Option<[u64]>) -> i32 = "vkEnumeratePhysicalDevices"
+    fn enumerate_device_extension_properties(phys: u64, layer: u64, mut count: u32, @ptr props: Option<[VkExtensionProperties]>) -> i32 = "vkEnumerateDeviceExtensionProperties"
+    fn get_device_proc_addr(device: u64, name: std.ffi.CStr) -> u64 = "vkGetDeviceProcAddr"
+    fn get_buffer_device_address(device: u64, info: VkBufferDeviceAddressInfo) -> u64 = "vkGetBufferDeviceAddress"
+    fn cmd_pipeline_barrier(cmd: u64, src_stage: u32, dst_stage: u32, dep_flags: u32, mem_count: u32, @ptr mems: [VkMemoryBarrier], buf_count: u32, bufs: u64, img_count: u32, imgs: u64) = "vkCmdPipelineBarrier"
     fn get_physical_device_queue_family_properties(phys: u64, mut count: u32, @ptr props: Option<[VkQueueFamilyProperties]>) = "vkGetPhysicalDeviceQueueFamilyProperties"
     fn get_physical_device_surface_support_khr(phys: u64, queue_family: u32, surface: u64, mut supported: u32) -> i32 = "vkGetPhysicalDeviceSurfaceSupportKHR"
     fn get_physical_device_memory_properties(phys: u64, mut props: VkPhysicalDeviceMemoryProperties) = "vkGetPhysicalDeviceMemoryProperties"
@@ -65,13 +80,23 @@ pub extern service Vk {
     fn acquire_next_image_khr(device: u64, swapchain: u64, timeout: u64, semaphore: u64, fence: u64, mut image_index: u32) -> i32 = "vkAcquireNextImageKHR"
     fn queue_present_khr(queue: u64, info: VkPresentInfoKHR) -> i32 = "vkQueuePresentKHR"
 
-    // Images & views
+    // Images, views, & sampler
     fn create_image(device: u64, info: VkImageCreateInfo, allocator: u64, mut image: u64) -> i32 = "vkCreateImage"
     fn destroy_image(device: u64, image: u64, allocator: u64) = "vkDestroyImage"
     fn get_image_memory_requirements(device: u64, image: u64, mut reqs: VkMemoryRequirements) = "vkGetImageMemoryRequirements"
     fn bind_image_memory(device: u64, image: u64, mem: u64, offset: u64) -> i32 = "vkBindImageMemory"
     fn create_image_view(device: u64, info: VkImageViewCreateInfo, allocator: u64, mut view: u64) -> i32 = "vkCreateImageView"
     fn destroy_image_view(device: u64, view: u64, allocator: u64) = "vkDestroyImageView"
+    fn create_sampler(device: u64, info: VkSamplerCreateInfo, allocator: u64, mut sampler: u64) -> i32 = "vkCreateSampler"
+    fn destroy_sampler(device: u64, sampler: u64, allocator: u64) = "vkDestroySampler"
+
+    // Descriptors
+    fn create_descriptor_set_layout(device: u64, info: VkDescriptorSetLayoutCreateInfo, allocator: u64, mut layout: u64) -> i32 = "vkCreateDescriptorSetLayout"
+    fn destroy_descriptor_set_layout(device: u64, layout: u64, allocator: u64) = "vkDestroyDescriptorSetLayout"
+    fn create_descriptor_pool(device: u64, info: VkDescriptorPoolCreateInfo, allocator: u64, mut pool: u64) -> i32 = "vkCreateDescriptorPool"
+    fn destroy_descriptor_pool(device: u64, pool: u64, allocator: u64) = "vkDestroyDescriptorPool"
+    fn allocate_descriptor_sets(device: u64, info: VkDescriptorSetAllocateInfo, @ptr mut sets: [u64]) -> i32 = "vkAllocateDescriptorSets"
+    fn update_descriptor_sets(device: u64, write_count: u32, @ptr writes: [VkWriteDescriptorSet], copy_count: u32, copies: u64) = "vkUpdateDescriptorSets"
 
     // Buffers & memory
     fn create_buffer(device: u64, info: VkBufferCreateInfo, allocator: u64, mut buf: u64) -> i32 = "vkCreateBuffer"
@@ -110,6 +135,7 @@ pub extern service Vk {
     fn cmd_bind_vertex_buffers(cmd: u64, first: u32, count: u32, @ptr buffers: [u64], @ptr offsets: [u64]) = "vkCmdBindVertexBuffers"
     fn cmd_bind_index_buffer(cmd: u64, buffer: u64, offset: u64, index_type: u32) = "vkCmdBindIndexBuffer"
     fn cmd_push_constants(cmd: u64, layout: u64, stage_flags: u32, offset: u32, size: u32, p_values: PushConstants) = "vkCmdPushConstants"
+    fn cmd_bind_descriptor_sets(cmd: u64, bind_point: u32, layout: u64, first_set: u32, set_count: u32, @ptr sets: [u64], dyn_count: u32, dyn_offsets: u64) = "vkCmdBindDescriptorSets"
     fn cmd_draw(cmd: u64, vertex_count: u32, instance_count: u32, first_vertex: u32, first_instance: u32) = "vkCmdDraw"
     fn cmd_draw_indexed(cmd: u64, index_count: u32, instance_count: u32, first_index: u32, vertex_offset: i32, first_instance: u32) = "vkCmdDrawIndexed"
 
@@ -120,4 +146,12 @@ pub extern service Vk {
     fn wait_for_fences(device: u64, count: u32, @ptr fences: [u64], wait_all: u32, timeout: u64) -> i32 = "vkWaitForFences"
     fn reset_fences(device: u64, count: u32, @ptr fences: [u64]) -> i32 = "vkResetFences"
     fn queue_submit(queue: u64, count: u32, @ptr submits: [VkSubmitInfo], fence: u64) -> i32 = "vkQueueSubmit"
+}
+
+pub extern service VkRt {
+    @indirect fn create_acceleration_structure(fp: u64, device: u64, info: VkAccelerationStructureCreateInfoKHR, allocator: u64, mut as_handle: u64) -> i32
+    @indirect fn destroy_acceleration_structure(fp: u64, device: u64, as_handle: u64, allocator: u64)
+    @indirect fn get_acceleration_structure_build_sizes(fp: u64, device: u64, build_type: u32, info: VkAccelerationStructureBuildGeometryInfoKHR, @ptr max_prim_counts: [u32], mut size_info: VkAccelerationStructureBuildSizesInfoKHR)
+    @indirect fn cmd_build_acceleration_structures(fp: u64, cmd: u64, info_count: u32, @ptr infos: [VkAccelerationStructureBuildGeometryInfoKHR], @ptr pp_range_infos: [u64])
+    @indirect fn get_acceleration_structure_device_address(fp: u64, device: u64, info: VkAccelerationStructureDeviceAddressInfoKHR) -> u64
 }

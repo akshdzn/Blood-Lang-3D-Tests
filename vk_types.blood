@@ -11,8 +11,9 @@ pub const VK_SUCCESS: i32 = 0
 pub const VK_SUBOPTIMAL_KHR: i32 = 1000001003
 pub const VK_ERROR_OUT_OF_DATE_KHR: i32 = -1000001004
 
-// API Version: VK_MAKE_API_VERSION(0, 1, 0, 0)
+// API Versions
 pub const VK_API_VERSION_1_0: u32 = 4194304u32
+pub const VK_API_VERSION_1_2: u32 = 4202496u32
 
 // VkStructureType
 pub const VK_STRUCTURE_TYPE_APPLICATION_INFO: u32 = 0u32
@@ -38,14 +39,53 @@ pub const VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO: u32 = 26u32
 pub const VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO: u32 = 27u32
 pub const VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO: u32 = 28u32
 pub const VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO: u32 = 30u32
+pub const VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO: u32 = 31u32
+pub const VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO: u32 = 32u32
+pub const VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO: u32 = 33u32
+pub const VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO: u32 = 34u32
+pub const VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET: u32 = 35u32
 pub const VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO: u32 = 38u32
 pub const VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO: u32 = 37u32
 pub const VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO: u32 = 39u32
 pub const VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO: u32 = 40u32
 pub const VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO: u32 = 42u32
 pub const VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO: u32 = 43u32
+pub const VK_STRUCTURE_TYPE_MEMORY_BARRIER: u32 = 46u32
+pub const VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO: u32 = 1000060000u32
+pub const VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO: u32 = 1000244001u32
+pub const VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES: u32 = 1000257000u32
+pub const VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR: u32 = 1000150000u32
+pub const VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR: u32 = 1000150002u32
+pub const VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_INSTANCES_DATA_KHR: u32 = 1000150004u32
+pub const VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR: u32 = 1000150005u32
+pub const VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR: u32 = 1000150006u32
+pub const VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR: u32 = 1000150007u32
+pub const VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR: u32 = 1000150013u32
+pub const VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR: u32 = 1000150017u32
+pub const VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR: u32 = 1000150020u32
+pub const VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR: u32 = 1000348013u32
 pub const VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR: u32 = 1000001000u32
 pub const VK_STRUCTURE_TYPE_PRESENT_INFO_KHR: u32 = 1000001001u32
+
+// Ray tracing & buffer device address constants
+pub const VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR: u32 = 1000150000u32
+pub const VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT: u32 = 2u32
+pub const VK_BUFFER_USAGE_STORAGE_BUFFER_BIT: u32 = 32u32
+pub const VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT: u32 = 131072u32
+pub const VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR: u32 = 524288u32
+pub const VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR: u32 = 1048576u32
+pub const VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR: u32 = 0u32
+pub const VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR: u32 = 1u32
+pub const VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR: u32 = 1u32
+pub const VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR: u32 = 0u32
+pub const VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR: u32 = 4u32
+pub const VK_GEOMETRY_TYPE_TRIANGLES_KHR: u32 = 0u32
+pub const VK_GEOMETRY_TYPE_INSTANCES_KHR: u32 = 2u32
+pub const VK_GEOMETRY_OPAQUE_BIT_KHR: u32 = 1u32
+pub const VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR: u32 = 33554432u32
+pub const VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR: u32 = 2097152u32
+pub const VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR: u32 = 4194304u32
+pub const VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT: u32 = 1u32
 
 // Formats
 pub const VK_FORMAT_B8G8R8A8_SRGB: u32 = 50u32
@@ -72,6 +112,7 @@ pub const VK_IMAGE_VIEW_TYPE_2D: u32 = 1u32
 pub const VK_IMAGE_TILING_OPTIMAL: u32 = 0u32
 pub const VK_SHARING_MODE_EXCLUSIVE: u32 = 0u32
 pub const VK_SHARING_MODE_CONCURRENT: u32 = 1u32
+pub const VK_IMAGE_USAGE_SAMPLED_BIT: u32 = 4u32
 pub const VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT: u32 = 16u32
 pub const VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT: u32 = 32u32
 pub const VK_IMAGE_ASPECT_COLOR_BIT: u32 = 1u32
@@ -79,7 +120,14 @@ pub const VK_IMAGE_ASPECT_DEPTH_BIT: u32 = 2u32
 pub const VK_IMAGE_LAYOUT_UNDEFINED: u32 = 0u32
 pub const VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL: u32 = 2u32
 pub const VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL: u32 = 3u32
+pub const VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL: u32 = 4u32
 pub const VK_IMAGE_LAYOUT_PRESENT_SRC_KHR: u32 = 1000001002u32
+pub const VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER: u32 = 1u32
+pub const VK_FILTER_NEAREST: u32 = 0u32
+pub const VK_FILTER_LINEAR: u32 = 1u32
+pub const VK_SAMPLER_MIPMAP_MODE_NEAREST: u32 = 0u32
+pub const VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER: u32 = 3u32
+pub const VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE: u32 = 4u32
 pub const VK_ATTACHMENT_LOAD_OP_CLEAR: u32 = 1u32
 pub const VK_ATTACHMENT_LOAD_OP_DONT_CARE: u32 = 2u32
 pub const VK_ATTACHMENT_STORE_OP_STORE: u32 = 0u32
@@ -87,8 +135,11 @@ pub const VK_ATTACHMENT_STORE_OP_DONT_CARE: u32 = 1u32
 pub const VK_SAMPLE_COUNT_1_BIT: u32 = 1u32
 pub const VK_PIPELINE_BIND_POINT_GRAPHICS: u32 = 0u32
 pub const VK_SUBPASS_EXTERNAL: u32 = 4294967295u32
+pub const VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT: u32 = 128u32
 pub const VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT: u32 = 256u32
+pub const VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT: u32 = 512u32
 pub const VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT: u32 = 1024u32
+pub const VK_ACCESS_SHADER_READ_BIT: u32 = 32u32
 pub const VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT: u32 = 256u32
 pub const VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT: u32 = 1024u32
 pub const VK_SHADER_STAGE_VERTEX_BIT: u32 = 1u32
@@ -711,10 +762,275 @@ pub struct VkPresentInfoKHR {
 }
 
 @repr(C) @derive(Copy)
+pub struct VkSamplerCreateInfo {
+    s_type: u32
+    p_next: u64 = 0u64
+    flags: u32 = 0u32
+    mag_filter: u32 = VK_FILTER_LINEAR
+    min_filter: u32 = VK_FILTER_LINEAR
+    mipmap_mode: u32 = VK_SAMPLER_MIPMAP_MODE_NEAREST
+    address_mode_u: u32 = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER
+    address_mode_v: u32 = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER
+    address_mode_w: u32 = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER
+    mip_lod_bias: f32 = 0.0
+    anisotropy_enable: u32 = 0u32
+    max_anisotropy: f32 = 1.0
+    compare_enable: u32 = 0u32
+    compare_op: u32 = 0u32
+    min_lod: f32 = 0.0
+    max_lod: f32 = 1.0
+    border_color: u32 = VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE
+    unnormalized_coordinates: u32 = 0u32
+}
+
+@repr(C) @derive(Copy)
+pub struct VkDescriptorSetLayoutBinding {
+    binding: u32 = 0u32
+    descriptor_type: u32 = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER
+    descriptor_count: u32 = 1u32
+    stage_flags: u32 = VK_SHADER_STAGE_FRAGMENT_BIT
+    p_immutable_samplers: u64 = 0u64
+}
+
+@repr(C) @derive(Copy)
+pub struct VkDescriptorSetLayoutCreateInfo {
+    s_type: u32
+    p_next: u64 = 0u64
+    flags: u32 = 0u32
+    binding_count: u32 = 0u32
+    p_bindings: u64 = 0u64
+}
+
+@repr(C) @derive(Copy)
+pub struct VkDescriptorPoolSize {
+    descriptor_type: u32 = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER
+    descriptor_count: u32 = 1u32
+}
+
+@repr(C) @derive(Copy)
+pub struct VkDescriptorPoolCreateInfo {
+    s_type: u32
+    p_next: u64 = 0u64
+    flags: u32 = 0u32
+    max_sets: u32 = 1u32
+    pool_size_count: u32 = 0u32
+    p_pool_sizes: u64 = 0u64
+}
+
+@repr(C) @derive(Copy)
+pub struct VkDescriptorSetAllocateInfo {
+    s_type: u32
+    p_next: u64 = 0u64
+    descriptor_pool: u64 = 0u64
+    descriptor_set_count: u32 = 1u32
+    p_set_layouts: u64 = 0u64
+}
+
+@repr(C) @derive(Copy)
+pub struct VkDescriptorImageInfo {
+    sampler: u64 = 0u64
+    image_view: u64 = 0u64
+    image_layout: u32 = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
+}
+
+@repr(C) @derive(Copy)
+pub struct VkWriteDescriptorSet {
+    s_type: u32
+    p_next: u64 = 0u64
+    dst_set: u64 = 0u64
+    dst_binding: u32 = 0u32
+    dst_array_element: u32 = 0u32
+    descriptor_count: u32 = 1u32
+    descriptor_type: u32 = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER
+    p_image_info: u64 = 0u64
+    p_buffer_info: u64 = 0u64
+    p_texel_buffer_view: u64 = 0u64
+}
+
+@repr(C) @derive(Copy)
+pub struct VkExtensionProperties {
+    extension_name: [u8; 256]
+    spec_version: u32 = 0u32
+}
+
+@repr(C) @derive(Copy)
+pub struct VkMemoryBarrier {
+    s_type: u32 = VK_STRUCTURE_TYPE_MEMORY_BARRIER
+    p_next: u64 = 0u64
+    src_access_mask: u32 = 0u32
+    dst_access_mask: u32 = 0u32
+}
+
+@repr(C) @derive(Copy)
+pub struct VkMemoryAllocateFlagsInfo {
+    s_type: u32 = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO
+    p_next: u64 = 0u64
+    flags: u32 = 0u32
+    device_mask: u32 = 0u32
+}
+
+@repr(C) @derive(Copy)
+pub struct VkBufferDeviceAddressInfo {
+    s_type: u32 = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO
+    p_next: u64 = 0u64
+    buffer: u64 = 0u64
+}
+
+@repr(C) @derive(Copy)
+pub struct VkPhysicalDeviceBufferDeviceAddressFeatures {
+    s_type: u32 = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES
+    p_next: u64 = 0u64
+    buffer_device_address: u32 = 0u32
+    buffer_device_address_capture_replay: u32 = 0u32
+    buffer_device_address_multi_device: u32 = 0u32
+}
+
+@repr(C) @derive(Copy)
+pub struct VkPhysicalDeviceAccelerationStructureFeaturesKHR {
+    s_type: u32 = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR
+    p_next: u64 = 0u64
+    acceleration_structure: u32 = 0u32
+    acceleration_structure_capture_replay: u32 = 0u32
+    acceleration_structure_indirect_build: u32 = 0u32
+    acceleration_structure_host_commands: u32 = 0u32
+    descriptor_binding_acceleration_structure_update_after_bind: u32 = 0u32
+}
+
+@repr(C) @derive(Copy)
+pub struct VkPhysicalDeviceRayQueryFeaturesKHR {
+    s_type: u32 = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR
+    p_next: u64 = 0u64
+    ray_query: u32 = 0u32
+}
+
+@repr(C) @derive(Copy)
+pub struct VkAccelerationStructureCreateInfoKHR {
+    s_type: u32 = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR
+    p_next: u64 = 0u64
+    create_flags: u32 = 0u32
+    buffer: u64 = 0u64
+    offset: u64 = 0u64
+    size: u64 = 0u64
+    as_type: u32 = 0u32
+    device_address: u64 = 0u64
+}
+
+@repr(C) @derive(Copy)
+pub struct VkAccelerationStructureDeviceAddressInfoKHR {
+    s_type: u32 = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR
+    p_next: u64 = 0u64
+    acceleration_structure: u64 = 0u64
+}
+
+@repr(C) @derive(Copy)
+pub struct VkAccelerationStructureBuildSizesInfoKHR {
+    s_type: u32 = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR
+    p_next: u64 = 0u64
+    acceleration_structure_size: u64 = 0u64
+    update_scratch_size: u64 = 0u64
+    build_scratch_size: u64 = 0u64
+}
+
+@repr(C) @derive(Copy)
+pub struct VkAccelerationStructureGeometryTrianglesDataKHR {
+    s_type: u32 = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR
+    p_next: u64 = 0u64
+    vertex_format: u32 = VK_FORMAT_R32G32B32_SFLOAT
+    vertex_data: u64 = 0u64
+    vertex_stride: u64 = 12u64
+    max_vertex: u32 = 0u32
+    index_type: u32 = VK_INDEX_TYPE_UINT32
+    index_data: u64 = 0u64
+    transform_data: u64 = 0u64
+}
+
+@repr(C) @derive(Copy)
+pub struct VkAccelerationStructureGeometryInstancesDataKHR {
+    s_type: u32 = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_INSTANCES_DATA_KHR
+    p_next: u64 = 0u64
+    array_of_pointers: u32 = 0u32
+    data: u64 = 0u64
+    _pad0: u64 = 0u64
+    _pad1: u64 = 0u64
+    _pad2: u64 = 0u64
+    _pad3: u64 = 0u64
+}
+
+@repr(C) @derive(Copy)
+pub struct VkAccelerationStructureGeometryKHR {
+    s_type: u32 = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR
+    p_next: u64 = 0u64
+    geometry_type: u32 = 0u32
+    _pad0: u32 = 0u32
+    // Largest union arm is VkAccelerationStructureGeometryTrianglesDataKHR (64 bytes)
+    tri_s_type: u32 = 0u32
+    _pad1: u32 = 0u32
+    tri_p_next: u64 = 0u64
+    tri_vertex_format: u32 = 0u32
+    _pad2: u32 = 0u32
+    tri_vertex_data: u64 = 0u64
+    tri_vertex_stride: u64 = 0u64
+    tri_max_vertex: u32 = 0u32
+    tri_index_type: u32 = 0u32
+    tri_index_data: u64 = 0u64
+    tri_transform_data: u64 = 0u64
+    flags: u32 = 0u32
+    _pad3: u32 = 0u32
+}
+
+@repr(C) @derive(Copy)
+pub struct VkAccelerationStructureBuildGeometryInfoKHR {
+    s_type: u32 = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR
+    p_next: u64 = 0u64
+    as_type: u32 = 0u32
+    flags: u32 = 0u32
+    mode: u32 = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR
+    _pad0: u32 = 0u32
+    src_as: u64 = 0u64
+    dst_as: u64 = 0u64
+    geometry_count: u32 = 0u32
+    _pad1: u32 = 0u32
+    p_geometries: u64 = 0u64
+    pp_geometries: u64 = 0u64
+    scratch_data: u64 = 0u64
+}
+
+@repr(C) @derive(Copy)
+pub struct VkAccelerationStructureBuildRangeInfoKHR {
+    primitive_count: u32 = 0u32
+    primitive_offset: u32 = 0u32
+    first_vertex: u32 = 0u32
+    transform_offset: u32 = 0u32
+}
+
+@repr(C) @derive(Copy)
+pub struct VkAccelerationStructureInstanceKHR {
+    m00: f32 = 1.0
+    m01: f32 = 0.0
+    m02: f32 = 0.0
+    m03: f32 = 0.0
+    m10: f32 = 0.0
+    m11: f32 = 1.0
+    m12: f32 = 0.0
+    m13: f32 = 0.0
+    m20: f32 = 0.0
+    m21: f32 = 0.0
+    m22: f32 = 1.0
+    m23: f32 = 0.0
+    instance_custom_index_and_mask: u32 = 4278190080u32 // mask = 0xFF << 24
+    sbt_offset_and_flags: u32 = 0u32
+    acceleration_structure_reference: u64 = 0u64
+}
+
+@repr(C) @derive(Copy)
+pub struct VkWriteDescriptorSetAccelerationStructureKHR {
+    s_type: u32 = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR
+    p_next: u64 = 0u64
+    acceleration_structure_count: u32 = 1u32
+    p_acceleration_structures: u64 = 0u64
+}
+
+@repr(C) @derive(Copy)
 pub struct PushConstants {
     mvp: [f32; 16]
-    cam_x: f32
-    cam_y: f32
-    cam_z: f32
-    cam_w: f32
 }

@@ -6,7 +6,6 @@ layout(location = 2) in vec4 inColor;
 
 layout(push_constant) uniform Push {
     mat4 mvp;
-    vec4 camPos;
 } push;
 
 layout(location = 0) out vec3 fragWorldPos;
