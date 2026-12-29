@@ -110,6 +110,7 @@ pub extern service Vk {
     fn cmd_bind_vertex_buffers(cmd: u64, first: u32, count: u32, @ptr buffers: [u64], @ptr offsets: [u64]) = "vkCmdBindVertexBuffers"
     fn cmd_bind_index_buffer(cmd: u64, buffer: u64, offset: u64, index_type: u32) = "vkCmdBindIndexBuffer"
     fn cmd_push_constants(cmd: u64, layout: u64, stage_flags: u32, offset: u32, size: u32, p_values: PushConstants) = "vkCmdPushConstants"
+    fn cmd_draw(cmd: u64, vertex_count: u32, instance_count: u32, first_vertex: u32, first_instance: u32) = "vkCmdDraw"
     fn cmd_draw_indexed(cmd: u64, index_count: u32, instance_count: u32, first_index: u32, vertex_offset: i32, first_instance: u32) = "vkCmdDrawIndexed"
 
     fn create_semaphore(device: u64, info: VkSemaphoreCreateInfo, allocator: u64, mut sem: u64) -> i32 = "vkCreateSemaphore"

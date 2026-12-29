@@ -111,6 +111,198 @@ priv fn create_buffer_with_data(
     .Some((buf, mem))
 }
 
+priv fn create_dynamic_vertex_buffer(
+    device: u64,
+    mem_props: VkPhysicalDeviceMemoryProperties,
+    size: u64,
+) -> Option<(u64, u64, u64)> needs { Vk } {
+    let info = VkBufferCreateInfo {
+        s_type: VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO
+        size
+        usage: VK_BUFFER_USAGE_VERTEX_BUFFER_BIT
+        sharing_mode: VK_SHARING_MODE_EXCLUSIVE
+    }
+    let buf: u64 = 0u64
+    if Vk.create_buffer(device, info, 0u64, mut buf) != VK_SUCCESS {
+        return .None
+    }
+    let reqs = VkMemoryRequirements {}
+    Vk.get_buffer_memory_requirements(device, buf, mut reqs)
+    let mem_flags: u32 = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT
+    let .Some(mem_type) = find_memory_type(mem_props, reqs.memory_type_bits, mem_flags) else {
+        Vk.destroy_buffer(device, buf, 0u64)
+        return .None
+    }
+    let alloc = VkMemoryAllocateInfo {
+        s_type: VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO
+        allocation_size: reqs.size
+        memory_type_index: mem_type
+    }
+    let mem: u64 = 0u64
+    if Vk.allocate_memory(device, alloc, 0u64, mut mem) != VK_SUCCESS {
+        Vk.destroy_buffer(device, buf, 0u64)
+        return .None
+    }
+    if Vk.bind_buffer_memory(device, buf, mem, 0u64) != VK_SUCCESS {
+        Vk.free_memory(device, mem, 0u64)
+        Vk.destroy_buffer(device, buf, 0u64)
+        return .None
+    }
+    let mapped: u64 = 0u64
+    if Vk.map_memory(device, mem, 0u64, size, 0u32, mut mapped) != VK_SUCCESS {
+        Vk.free_memory(device, mem, 0u64)
+        Vk.destroy_buffer(device, buf, 0u64)
+        return .None
+    }
+    .Some((buf, mem, mapped))
+}
+
+priv fn create_hud_pipeline(
+    device: u64,
+    render_pass: u64,
+    vert_spv: [u8],
+    frag_spv: [u8],
+) -> Option<(u64, u64)> needs { Vk, Sdl } {
+    let .Some(vert_mod) = create_shader_module(device, vert_spv) else { return .None }
+    let .Some(frag_mod) = create_shader_module(device, frag_spv) else {
+        Vk.destroy_shader_module(device, vert_mod, 0u64)
+        return .None
+    }
+    defer Vk.destroy_shader_module(device, vert_mod, 0u64)
+    defer Vk.destroy_shader_module(device, frag_mod, 0u64)
+
+    let entry_name = c"main"
+    let entry_ptr: u64 = std.ffi.CStr.as_ptr(entry_name)
+
+    let stages: [VkPipelineShaderStageCreateInfo] = [
+        VkPipelineShaderStageCreateInfo {
+            s_type: VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO
+            stage: VK_SHADER_STAGE_VERTEX_BIT
+            module: vert_mod
+            p_name: entry_ptr
+        },
+        VkPipelineShaderStageCreateInfo {
+            s_type: VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO
+            stage: VK_SHADER_STAGE_FRAGMENT_BIT
+            module: frag_mod
+            p_name: entry_ptr
+        },
+    ]
+
+    let binding = VkVertexInputBindingDescription {
+        binding: 0u32
+        stride: 24u32
+        input_rate: VK_VERTEX_INPUT_RATE_VERTEX
+    }
+    let attrs: [VkVertexInputAttributeDescription] = [
+        VkVertexInputAttributeDescription { location: 0u32, binding: 0u32, format: VK_FORMAT_R32G32_SFLOAT, offset: 0u32 },
+        VkVertexInputAttributeDescription { location: 1u32, binding: 0u32, format: VK_FORMAT_R32G32B32A32_SFLOAT, offset: 8u32 },
+    ]
+    let vinput = VkPipelineVertexInputStateCreateInfo {
+        s_type: VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO
+        vertex_binding_description_count: 1u32
+        p_vertex_binding_descriptions: Sdl.raw_addr_bind(binding, 0, std.ffi.CSize.from_u64(0u64))
+        vertex_attribute_description_count: 2u32
+        p_vertex_attribute_descriptions: Sdl.raw_addr_attrs(attrs, 0, std.ffi.CSize.from_u64(0u64))
+    }
+    let iasm = VkPipelineInputAssemblyStateCreateInfo {
+        s_type: VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO
+        topology: VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST
+    }
+    let vp = VkPipelineViewportStateCreateInfo {
+        s_type: VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO
+        viewport_count: 1u32
+        scissor_count: 1u32
+    }
+    let rast = VkPipelineRasterizationStateCreateInfo {
+        s_type: VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO
+        polygon_mode: VK_POLYGON_MODE_FILL
+        cull_mode: VK_CULL_MODE_NONE
+        front_face: VK_FRONT_FACE_COUNTER_CLOCKWISE
+        line_width: 1.0
+    }
+    let ms = VkPipelineMultisampleStateCreateInfo {
+        s_type: VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO
+        rasterization_samples: VK_SAMPLE_COUNT_1_BIT
+    }
+    let ds = VkPipelineDepthStencilStateCreateInfo {
+        s_type: VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO
+        depth_test_enable: 0u32
+        depth_write_enable: 0u32
+        depth_compare_op: VK_COMPARE_OP_LESS
+    }
+    let cb_att = VkPipelineColorBlendAttachmentState {
+        blend_enable: 1u32
+        src_color_blend_factor: VK_BLEND_FACTOR_SRC_ALPHA
+        dst_color_blend_factor: VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA
+        color_blend_op: VK_BLEND_OP_ADD
+        src_alpha_blend_factor: VK_BLEND_FACTOR_ONE
+        dst_alpha_blend_factor: VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA
+        alpha_blend_op: VK_BLEND_OP_ADD
+        color_write_mask: VK_COLOR_COMPONENT_RGBA
+    }
+    let cb = VkPipelineColorBlendStateCreateInfo {
+        s_type: VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO
+        attachment_count: 1u32
+        p_attachments: Sdl.raw_addr_cb_att(cb_att, 0, std.ffi.CSize.from_u64(0u64))
+    }
+    let dyn_states: [u32] = [VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR]
+    let dyn_info = VkPipelineDynamicStateCreateInfo {
+        s_type: VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO
+        dynamic_state_count: 2u32
+        p_dynamic_states: Sdl.raw_addr_u32(dyn_states, 0, std.ffi.CSize.from_u64(0u64))
+    }
+
+    let layout_info = VkPipelineLayoutCreateInfo {
+        s_type: VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO
+    }
+    let layout: u64 = 0u64
+    if Vk.create_pipeline_layout(device, layout_info, 0u64, mut layout) != VK_SUCCESS {
+        return .None
+    }
+
+    let gp_infos: [VkGraphicsPipelineCreateInfo] = [
+        VkGraphicsPipelineCreateInfo {
+            s_type: VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO
+            stage_count: 2u32
+            p_stages: Sdl.raw_addr_stages(stages, 0, std.ffi.CSize.from_u64(0u64))
+            p_vertex_input_state: Sdl.raw_addr_vinput(vinput, 0, std.ffi.CSize.from_u64(0u64))
+            p_input_assembly_state: Sdl.raw_addr_iasm(iasm, 0, std.ffi.CSize.from_u64(0u64))
+            p_viewport_state: Sdl.raw_addr_vp(vp, 0, std.ffi.CSize.from_u64(0u64))
+            p_rasterization_state: Sdl.raw_addr_rast(rast, 0, std.ffi.CSize.from_u64(0u64))
+            p_multisample_state: Sdl.raw_addr_ms(ms, 0, std.ffi.CSize.from_u64(0u64))
+            p_depth_stencil_state: Sdl.raw_addr_ds(ds, 0, std.ffi.CSize.from_u64(0u64))
+            p_color_blend_state: Sdl.raw_addr_cb(cb, 0, std.ffi.CSize.from_u64(0u64))
+            p_dynamic_state: Sdl.raw_addr_dyn(dyn_info, 0, std.ffi.CSize.from_u64(0u64))
+            layout
+            render_pass
+            subpass: 0u32
+            base_pipeline_index: -1
+        },
+    ]
+    let pipelines: Vec<u64> = Vec.new()
+    pipelines.push(0u64)
+    let prc = Vk.create_graphics_pipelines(device, 0u64, 1u32, gp_infos, 0u64, mut pipelines)
+    defer keep(stages)
+    defer keep(binding)
+    defer keep(attrs)
+    defer keep(vinput)
+    defer keep(iasm)
+    defer keep(vp)
+    defer keep(rast)
+    defer keep(ms)
+    defer keep(ds)
+    defer keep(cb_att)
+    defer keep(cb)
+    defer keep(dyn_states)
+    defer keep(dyn_info)
+    if prc != VK_SUCCESS {
+        Vk.destroy_pipeline_layout(device, layout, 0u64)
+        return .None
+    }
+    .Some((layout, pipelines[0]))
+}
+
 priv fn create_shader_module(device: u64, spv: [u8]) -> Option<u64> needs { Vk, Sdl } {
     if spv.len() == 0u64 || (spv.len() % 4u64) != 0u64 {
         return .None
@@ -432,7 +624,7 @@ priv fn create_swapchain_state(
         p_queue_family_indices: fam_ptr
         pre_transform: caps.current_transform
         composite_alpha: VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR
-        present_mode: VK_PRESENT_MODE_FIFO_KHR
+        present_mode: VK_PRESENT_MODE_IMMEDIATE_KHR
         clipped: 1u32
         old_swapchain: 0u64
     }
@@ -787,6 +979,50 @@ priv fn run_app() -> u8 needs { Sdl, Vk, std.sys.Fs, std.sys.Stdio } {
     defer Vk.destroy_pipeline(device, pipeline, 0u64)
     defer Vk.destroy_pipeline_layout(device, pipe_layout, 0u64)
 
+    // Load HUD SPIR-V shaders & create HUD overlay pipeline + dynamic vertex buffer
+    let hud_vert_res: Result<std.bytes.Bytes, std.sys.IoError> = try {
+        .Ok(std.sys.Fs.read_regular_bounded("shaders/hud.vert.spv", 1048576u64)?)
+    } catch {
+        e => .Err(e)
+    }
+    let hud_vert_bytes = match (hud_vert_res) {
+        .Ok(b) => b
+        .Err(_) => {
+            log_err("Failed to read shaders/hud.vert.spv")
+            return 1u8
+        }
+    }
+    let hud_frag_res: Result<std.bytes.Bytes, std.sys.IoError> = try {
+        .Ok(std.sys.Fs.read_regular_bounded("shaders/hud.frag.spv", 1048576u64)?)
+    } catch {
+        e => .Err(e)
+    }
+    let hud_frag_bytes = match (hud_frag_res) {
+        .Ok(b) => b
+        .Err(_) => {
+            log_err("Failed to read shaders/hud.frag.spv")
+            return 1u8
+        }
+    }
+    let .Some((hud_layout, hud_pipeline)) = create_hud_pipeline(
+        device, render_pass, hud_vert_bytes.view_of(), hud_frag_bytes.view_of(),
+    ) else {
+        log_err("create_hud_pipeline failed")
+        return 1u8
+    }
+    defer Vk.destroy_pipeline(device, hud_pipeline, 0u64)
+    defer Vk.destroy_pipeline_layout(device, hud_layout, 0u64)
+
+    let .Some((hud_vbuf, hud_vmem, hud_mapped)) = create_dynamic_vertex_buffer(
+        device, mem_props, HUD_MAX_BYTES,
+    ) else {
+        log_err("Failed to create HUD vertex buffer")
+        return 1u8
+    }
+    defer Vk.free_memory(device, hud_vmem, 0u64)
+    defer Vk.destroy_buffer(device, hud_vbuf, 0u64)
+    defer Vk.unmap_memory(device, hud_vmem)
+
     // Load Cornell box mesh from models/cornell-box.obj
     let mesh_res: Result<Mesh, std.sys.IoError> = try {
         let b = std.sys.Fs.read_regular_bounded("models/cornell-box.obj", 16777216u64)?
@@ -892,6 +1128,10 @@ priv fn run_app() -> u8 needs { Sdl, Vk, std.sys.Fs, std.sys.Stdio } {
     let pitch: f32 = 0.02
     let auto_orbit: bool = false
     let last_ns: u64 = std.perf.now_ns()
+    let stats_accum: f32 = 0.0
+    let stats_frames: u32 = 0u32
+    let disp_fps: f32 = 0.0
+    let disp_ft_ms: f32 = 0.0
 
     while running {
         while Sdl.poll_event(mut event_buf) {
@@ -928,6 +1168,18 @@ priv fn run_app() -> u8 needs { Sdl, Vk, std.sys.Fs, std.sys.Stdio } {
         let dt_ns = now_ns - last_ns
         last_ns = now_ns
         let dt: f32 = (dt_ns.to_f64() / 1000000000.0).to_f32()
+        stats_accum = stats_accum + dt
+        stats_frames = stats_frames + 1u32
+        if stats_accum >= 0.25 {
+            let avg_dt: f32 = stats_accum / stats_frames.to_f32()
+            disp_ft_ms = avg_dt * 1000.0
+            disp_fps = if avg_dt > 0.000001 { 1.0 / avg_dt } else { 0.0 }
+            stats_accum = 0.0
+            stats_frames = 0u32
+        } else if disp_fps == 0.0 && dt > 0.000001 {
+            disp_ft_ms = dt * 1000.0
+            disp_fps = 1.0 / dt
+        }
         if auto_orbit {
             yaw = yaw + dt * 0.45
         }
@@ -1040,6 +1292,22 @@ priv fn run_app() -> u8 needs { Sdl, Vk, std.sys.Fs, std.sys.Stdio } {
         Vk.cmd_bind_vertex_buffers(cmd, 0u32, 1u32, vbufs, voffs)
         Vk.cmd_bind_index_buffer(cmd, ibuf, 0u64, VK_INDEX_TYPE_UINT32)
         Vk.cmd_draw_indexed(cmd, index_count, 1u32, 0u32, 0, 0u32)
+
+        // Top-right FPS & frametime HUD overlay
+        let hud_verts = build_hud_vertices(
+            sc.extent.width.to_f32(), sc.extent.height.to_f32(), disp_fps, disp_ft_ms,
+        )
+        let hud_bytes = hud_vertices_to_bytes(hud_verts.view_of())
+        let hud_copy_len: u64 = if hud_bytes.len() > HUD_MAX_BYTES { HUD_MAX_BYTES } else { hud_bytes.len() }
+        let hud_vert_count: u32 = (hud_copy_len / 24u64).to_u32()
+        if hud_vert_count > 0u32 {
+            let _ = Sdl.memcpy_to_raw(hud_mapped, hud_bytes.view_of(), std.ffi.CSize.from_u64(hud_copy_len))
+            let hvbufs: [u64] = [hud_vbuf]
+            let hvoffs: [u64] = [0u64]
+            Vk.cmd_bind_pipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, hud_pipeline)
+            Vk.cmd_bind_vertex_buffers(cmd, 0u32, 1u32, hvbufs, hvoffs)
+            Vk.cmd_draw(cmd, hud_vert_count, 1u32, 0u32, 0u32)
+        }
 
         Vk.cmd_end_render_pass(cmd)
         let _ = Vk.end_command_buffer(cmd)

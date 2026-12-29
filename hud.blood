@@ -1,0 +1,176 @@
+namespace blood3d
+
+// Lightweight top-right FPS & frametime HUD using a built-in 5x7 bitmap font.
+// Renders colored screen-space quads directly in Vulkan NDC (y = -1 is top).
+
+@repr(C) @derive(Copy)
+pub struct HudVertex {
+    px: f32
+    py: f32
+    r: f32
+    g: f32
+    b: f32
+    a: f32
+}
+
+pub const HUD_MAX_BYTES: u64 = 262144u64 // ~10,900 verts (>1,800 quads)
+
+priv fn glyph_rows(ch: u8) -> [u8; 7] {
+    match ch {
+        48u8 => [14u8, 17u8, 19u8, 21u8, 25u8, 17u8, 14u8] // 0
+        49u8 => [4u8, 12u8, 4u8, 4u8, 4u8, 4u8, 14u8]      // 1
+        50u8 => [14u8, 17u8, 1u8, 2u8, 4u8, 8u8, 31u8]     // 2
+        51u8 => [30u8, 1u8, 1u8, 14u8, 1u8, 1u8, 30u8]     // 3
+        52u8 => [2u8, 6u8, 10u8, 18u8, 31u8, 2u8, 2u8]     // 4
+        53u8 => [31u8, 16u8, 30u8, 1u8, 1u8, 17u8, 14u8]   // 5
+        54u8 => [6u8, 8u8, 16u8, 30u8, 17u8, 17u8, 14u8]   // 6
+        55u8 => [31u8, 1u8, 2u8, 4u8, 8u8, 8u8, 8u8]       // 7
+        56u8 => [14u8, 17u8, 17u8, 14u8, 17u8, 17u8, 14u8] // 8
+        57u8 => [14u8, 17u8, 17u8, 15u8, 1u8, 2u8, 12u8]   // 9
+        46u8 => [0u8, 0u8, 0u8, 0u8, 0u8, 12u8, 12u8]      // .
+        58u8 => [0u8, 12u8, 12u8, 0u8, 12u8, 12u8, 0u8]    // :
+        70u8 => [31u8, 16u8, 16u8, 30u8, 16u8, 16u8, 16u8] // F
+        80u8 => [30u8, 17u8, 17u8, 30u8, 16u8, 16u8, 16u8] // P
+        83u8 => [15u8, 16u8, 16u8, 14u8, 1u8, 1u8, 30u8]   // S
+        84u8 => [31u8, 4u8, 4u8, 4u8, 4u8, 4u8, 4u8]       // T
+        109u8 => [0u8, 0u8, 26u8, 21u8, 21u8, 21u8, 17u8]  // m
+        115u8 => [0u8, 0u8, 15u8, 16u8, 14u8, 1u8, 30u8]   // s
+        _ => [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]           // space / unknown
+    }
+}
+
+priv fn push_ndc_rect(
+    mut verts: Vec<HudVertex>,
+    vp_w: f32,
+    vp_h: f32,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    r: f32,
+    g: f32,
+    b: f32,
+    a: f32,
+) {
+    let x0: f32 = (x / vp_w) * 2.0 - 1.0
+    let x1: f32 = ((x + w) / vp_w) * 2.0 - 1.0
+    let y0: f32 = (y / vp_h) * 2.0 - 1.0
+    let y1: f32 = ((y + h) / vp_h) * 2.0 - 1.0
+
+    verts.push(HudVertex { px: x0, py: y0, r, g, b, a })
+    verts.push(HudVertex { px: x1, py: y0, r, g, b, a })
+    verts.push(HudVertex { px: x1, py: y1, r, g, b, a })
+
+    verts.push(HudVertex { px: x0, py: y0, r, g, b, a })
+    verts.push(HudVertex { px: x1, py: y1, r, g, b, a })
+    verts.push(HudVertex { px: x0, py: y1, r, g, b, a })
+}
+
+priv fn draw_text_line(
+    mut verts: Vec<HudVertex>,
+    vp_w: f32,
+    vp_h: f32,
+    text: str,
+    start_x: f32,
+    start_y: f32,
+    scale: f32,
+    r: f32,
+    g: f32,
+    b: f32,
+    a: f32,
+) {
+    let n: u64 = text.len()
+    let cx: f32 = start_x
+    for i in 0..n {
+        let ch = text.byte(i)
+        let rows = glyph_rows(ch)
+        for ry in 0..7u64 {
+            let bits = rows[ry]
+            for rx in 0..5u64 {
+                let shift: u8 = (4u64 - rx).to_u8()
+                if ((bits >> shift) & 1u8) != 0u8 {
+                    push_ndc_rect(
+                        mut verts, vp_w, vp_h,
+                        cx + rx.to_f32() * scale,
+                        start_y + ry.to_f32() * scale,
+                        scale, scale,
+                        r, g, b, a,
+                    )
+                }
+            }
+        }
+        cx = cx + 6.0 * scale
+    }
+}
+
+priv fn format_one_decimal(v: f32) -> str {
+    let clamped: f32 = if v < 0.0 { 0.0 } else if v > 9999.9 { 9999.9 } else { v }
+    let tenths: u64 = (clamped * 10.0 + 0.5).to_u64()
+    let whole: u64 = tenths / 10u64
+    let frac: u64 = tenths % 10u64
+    "${whole}.${frac}"
+}
+
+pub fn build_hud_vertices(vp_w: f32, vp_h: f32, fps: f32, frametime_ms: f32) -> Vec<HudVertex> {
+    let verts: Vec<HudVertex> = Vec.with_capacity(2048u64)
+    if vp_w <= 1.0 || vp_h <= 1.0 { return verts }
+
+    let fps_int: u64 = if fps < 0.0 { 0u64 } else if fps > 9999.0 { 9999u64 } else { (fps + 0.5).to_u64() }
+    let line1: str = "FPS: ${fps_int}"
+    let line2: str = "FT: ${format_one_decimal(frametime_ms)} ms"
+
+    let scale: f32 = 2.0
+    let max_chars: u64 = if line1.len() > line2.len() { line1.len() } else { line2.len() }
+    let text_w: f32 = (max_chars.to_f32() * 6.0 - 1.0) * scale
+    let line_h: f32 = 7.0 * scale
+    let line_gap: f32 = 6.0
+    let pad_x: f32 = 10.0
+    let pad_y: f32 = 8.0
+    let margin: f32 = 14.0
+
+    let box_w: f32 = text_w + pad_x * 2.0
+    let box_h: f32 = line_h * 2.0 + line_gap + pad_y * 2.0
+    let box_x: f32 = vp_w - margin - box_w
+    let box_y: f32 = margin
+
+    // Translucent dark backdrop
+    push_ndc_rect(mut verts, vp_w, vp_h, box_x, box_y, box_w, box_h, 0.02, 0.02, 0.03, 0.72)
+
+    // Crisp off-white text
+    let tx: f32 = box_x + pad_x
+    let ty1: f32 = box_y + pad_y
+    let ty2: f32 = ty1 + line_h + line_gap
+    draw_text_line(mut verts, vp_w, vp_h, line1, tx, ty1, scale, 0.96, 0.97, 0.98, 1.0)
+    draw_text_line(mut verts, vp_w, vp_h, line2, tx, ty2, scale, 0.78, 0.88, 0.98, 1.0)
+
+    verts
+}
+
+priv fn push_u32_le_hud(mut out: Vec<u8>, v: u32) {
+    out.push((v & 255u32).to_u8())
+    out.push(((v >> 8u32) & 255u32).to_u8())
+    out.push(((v >> 16u32) & 255u32).to_u8())
+    out.push(((v >> 24u32) & 255u32).to_u8())
+}
+
+pub fn hud_vertices_to_bytes(verts: [HudVertex]) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(verts.len() * 24u64)
+    for v in verts {
+        let fs: [f32; 6] = [v.px, v.py, v.r, v.g, v.b, v.a]
+        for f in fs {
+            push_u32_le_hud(mut out, f.to_bits())
+        }
+    }
+    out
+}
+
+test "hud vertex layout and ndc bounds" {
+    assert std.mem.size_of<HudVertex>() == 24u64
+    let verts = build_hud_vertices(1024.0, 768.0, 60.0, 16.7)
+    assert verts.len() > 6u64
+    assert (verts.len() % 6u64) == 0u64
+    for v in verts {
+        assert v.px >= -1.01 && v.px <= 1.01
+        assert v.py >= -1.01 && v.py <= 1.01
+    }
+}
