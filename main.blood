@@ -1,0 +1,1106 @@
+namespace blood3d
+
+priv fn keep<T>(_v: T) {}
+
+priv fn log_err(msg: str) needs { std.sys.Stdio } {
+    try {
+        std.sys.Stdio.write_err_bytes("${msg}\n")?
+    } catch {
+        std.sys.IoError { .. } => {}
+    }
+}
+
+priv fn log_out(msg: str) needs { std.sys.Stdio } {
+    try {
+        std.sys.Stdio.write_out("${msg}\n")?
+    } catch {
+        std.sys.IoError { .. } => {}
+    }
+}
+
+priv fn read_u32_le(bytes: [u8], off: u64) -> u32 {
+    bytes[off].to_u32()
+        | (bytes[off + 1u64].to_u32() << 8u32)
+        | (bytes[off + 2u64].to_u32() << 16u32)
+        | (bytes[off + 3u64].to_u32() << 24u32)
+}
+
+priv fn read_f32_le(bytes: [u8], off: u64) -> f32 {
+    f32.from_bits(read_u32_le(bytes, off))
+}
+
+priv fn mat4_to_push(m: math.Mat4, cam: math.Vec3) -> PushConstants {
+    PushConstants {
+        mvp: [
+            m.x_axis.x, m.x_axis.y, m.x_axis.z, m.x_axis.w,
+            m.y_axis.x, m.y_axis.y, m.y_axis.z, m.y_axis.w,
+            m.z_axis.x, m.z_axis.y, m.z_axis.z, m.z_axis.w,
+            m.w_axis.x, m.w_axis.y, m.w_axis.z, m.w_axis.w,
+        ]
+        cam_x: cam.x
+        cam_y: cam.y
+        cam_z: cam.z
+        cam_w: 1.0
+    }
+}
+
+priv fn find_memory_type(
+    mem_props: VkPhysicalDeviceMemoryProperties,
+    type_filter: u32,
+    required_flags: u32,
+) -> Option<u32> {
+    let count: u32 = mem_props.memory_type_count
+    loop (i: u32 = 0u32) {
+        if i >= count { break .None }
+        let bit: u32 = 1u32 << i
+        let mt = mem_props.memory_types[i.to_u64()]
+        if (type_filter & bit) != 0u32 && (mt.property_flags & required_flags) == required_flags {
+            break .Some(i)
+        }
+        continue(i + 1u32)
+    }
+}
+
+priv fn create_buffer_with_data(
+    device: u64,
+    mem_props: VkPhysicalDeviceMemoryProperties,
+    data: [u8],
+    usage: u32,
+) -> Option<(u64, u64)> needs { Vk, Sdl } {
+    let size: u64 = data.len()
+    let info = VkBufferCreateInfo {
+        s_type: VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO
+        size
+        usage
+        sharing_mode: VK_SHARING_MODE_EXCLUSIVE
+    }
+    let buf: u64 = 0u64
+    if Vk.create_buffer(device, info, 0u64, mut buf) != VK_SUCCESS {
+        return .None
+    }
+    let reqs = VkMemoryRequirements {}
+    Vk.get_buffer_memory_requirements(device, buf, mut reqs)
+    let mem_flags: u32 = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT
+    let .Some(mem_type) = find_memory_type(mem_props, reqs.memory_type_bits, mem_flags) else {
+        Vk.destroy_buffer(device, buf, 0u64)
+        return .None
+    }
+    let alloc = VkMemoryAllocateInfo {
+        s_type: VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO
+        allocation_size: reqs.size
+        memory_type_index: mem_type
+    }
+    let mem: u64 = 0u64
+    if Vk.allocate_memory(device, alloc, 0u64, mut mem) != VK_SUCCESS {
+        Vk.destroy_buffer(device, buf, 0u64)
+        return .None
+    }
+    if Vk.bind_buffer_memory(device, buf, mem, 0u64) != VK_SUCCESS {
+        Vk.free_memory(device, mem, 0u64)
+        Vk.destroy_buffer(device, buf, 0u64)
+        return .None
+    }
+    let mapped: u64 = 0u64
+    if Vk.map_memory(device, mem, 0u64, size, 0u32, mut mapped) != VK_SUCCESS {
+        Vk.free_memory(device, mem, 0u64)
+        Vk.destroy_buffer(device, buf, 0u64)
+        return .None
+    }
+    let _ = Sdl.memcpy_to_raw(mapped, data, std.ffi.CSize.from_u64(size))
+    Vk.unmap_memory(device, mem)
+    .Some((buf, mem))
+}
+
+priv fn create_shader_module(device: u64, spv: [u8]) -> Option<u64> needs { Vk, Sdl } {
+    if spv.len() == 0u64 || (spv.len() % 4u64) != 0u64 {
+        return .None
+    }
+    let p_code: u64 = Sdl.raw_addr_bytes(spv, 0, std.ffi.CSize.from_u64(0u64))
+    let info = VkShaderModuleCreateInfo {
+        s_type: VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO
+        code_size: spv.len()
+        p_code
+    }
+    let mod_handle: u64 = 0u64
+    let rc = Vk.create_shader_module(device, info, 0u64, mut mod_handle)
+    defer keep(spv)
+    if rc != VK_SUCCESS { .None } else { .Some(mod_handle) }
+}
+
+priv struct SwapchainState {
+    swapchain: u64
+    format: u32
+    extent: VkExtent2D
+    images: Vec<u64>
+    views: Vec<u64>
+    depth_image: u64
+    depth_mem: u64
+    depth_view: u64
+    framebuffers: Vec<u64>
+}
+
+priv fn destroy_swapchain_state(device: u64, move sc: SwapchainState) needs { Vk } {
+    for fb in sc.framebuffers {
+        Vk.destroy_framebuffer(device, fb, 0u64)
+    }
+    if sc.depth_view != 0u64 {
+        Vk.destroy_image_view(device, sc.depth_view, 0u64)
+    }
+    if sc.depth_image != 0u64 {
+        Vk.destroy_image(device, sc.depth_image, 0u64)
+    }
+    if sc.depth_mem != 0u64 {
+        Vk.free_memory(device, sc.depth_mem, 0u64)
+    }
+    for v in sc.views {
+        Vk.destroy_image_view(device, v, 0u64)
+    }
+    if sc.swapchain != 0u64 {
+        Vk.destroy_swapchain_khr(device, sc.swapchain, 0u64)
+    }
+}
+
+priv fn create_render_pass(device: u64, color_format: u32) -> Option<u64> needs { Vk, Sdl } {
+    let attachments: [VkAttachmentDescription] = [
+        VkAttachmentDescription {
+            format: color_format
+            samples: VK_SAMPLE_COUNT_1_BIT
+            load_op: VK_ATTACHMENT_LOAD_OP_CLEAR
+            store_op: VK_ATTACHMENT_STORE_OP_STORE
+            stencil_load_op: VK_ATTACHMENT_LOAD_OP_DONT_CARE
+            stencil_store_op: VK_ATTACHMENT_STORE_OP_DONT_CARE
+            initial_layout: VK_IMAGE_LAYOUT_UNDEFINED
+            final_layout: VK_IMAGE_LAYOUT_PRESENT_SRC_KHR
+        },
+        VkAttachmentDescription {
+            format: VK_FORMAT_D32_SFLOAT
+            samples: VK_SAMPLE_COUNT_1_BIT
+            load_op: VK_ATTACHMENT_LOAD_OP_CLEAR
+            store_op: VK_ATTACHMENT_STORE_OP_DONT_CARE
+            stencil_load_op: VK_ATTACHMENT_LOAD_OP_DONT_CARE
+            stencil_store_op: VK_ATTACHMENT_STORE_OP_DONT_CARE
+            initial_layout: VK_IMAGE_LAYOUT_UNDEFINED
+            final_layout: VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL
+        },
+    ]
+    let color_ref = VkAttachmentReference {
+        attachment: 0u32
+        layout: VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
+    }
+    let depth_ref = VkAttachmentReference {
+        attachment: 1u32
+        layout: VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL
+    }
+    let subpass = VkSubpassDescription {
+        pipeline_bind_point: VK_PIPELINE_BIND_POINT_GRAPHICS
+        color_attachment_count: 1u32
+        p_color_attachments: Sdl.raw_addr_att_ref(color_ref, 0, std.ffi.CSize.from_u64(0u64))
+        p_depth_stencil_attachment: Sdl.raw_addr_att_ref(depth_ref, 0, std.ffi.CSize.from_u64(0u64))
+    }
+    let dep = VkSubpassDependency {
+        src_subpass: VK_SUBPASS_EXTERNAL
+        dst_subpass: 0u32
+        src_stage_mask: VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT
+        dst_stage_mask: VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT
+        src_access_mask: 0u32
+        dst_access_mask: VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT
+    }
+    let rp_info = VkRenderPassCreateInfo {
+        s_type: VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO
+        attachment_count: 2u32
+        p_attachments: Sdl.raw_addr_att_desc(attachments, 0, std.ffi.CSize.from_u64(0u64))
+        subpass_count: 1u32
+        p_subpasses: Sdl.raw_addr_subpass(subpass, 0, std.ffi.CSize.from_u64(0u64))
+        dependency_count: 1u32
+        p_dependencies: Sdl.raw_addr_dep(dep, 0, std.ffi.CSize.from_u64(0u64))
+    }
+    let rp: u64 = 0u64
+    let rc = Vk.create_render_pass(device, rp_info, 0u64, mut rp)
+    defer keep(attachments)
+    defer keep(color_ref)
+    defer keep(depth_ref)
+    defer keep(subpass)
+    defer keep(dep)
+    if rc != VK_SUCCESS { .None } else { .Some(rp) }
+}
+
+priv fn create_graphics_pipeline(
+    device: u64,
+    render_pass: u64,
+    vert_spv: [u8],
+    frag_spv: [u8],
+) -> Option<(u64, u64)> needs { Vk, Sdl } {
+    let .Some(vert_mod) = create_shader_module(device, vert_spv) else { return .None }
+    let .Some(frag_mod) = create_shader_module(device, frag_spv) else {
+        Vk.destroy_shader_module(device, vert_mod, 0u64)
+        return .None
+    }
+    defer Vk.destroy_shader_module(device, vert_mod, 0u64)
+    defer Vk.destroy_shader_module(device, frag_mod, 0u64)
+
+    let entry_name = c"main"
+    let entry_ptr: u64 = std.ffi.CStr.as_ptr(entry_name)
+
+    let stages: [VkPipelineShaderStageCreateInfo] = [
+        VkPipelineShaderStageCreateInfo {
+            s_type: VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO
+            stage: VK_SHADER_STAGE_VERTEX_BIT
+            module: vert_mod
+            p_name: entry_ptr
+        },
+        VkPipelineShaderStageCreateInfo {
+            s_type: VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO
+            stage: VK_SHADER_STAGE_FRAGMENT_BIT
+            module: frag_mod
+            p_name: entry_ptr
+        },
+    ]
+
+    let binding = VkVertexInputBindingDescription {
+        binding: 0u32
+        stride: 40u32
+        input_rate: VK_VERTEX_INPUT_RATE_VERTEX
+    }
+    let attrs: [VkVertexInputAttributeDescription] = [
+        VkVertexInputAttributeDescription { location: 0u32, binding: 0u32, format: VK_FORMAT_R32G32B32_SFLOAT, offset: 0u32 },
+        VkVertexInputAttributeDescription { location: 1u32, binding: 0u32, format: VK_FORMAT_R32G32B32_SFLOAT, offset: 12u32 },
+        VkVertexInputAttributeDescription { location: 2u32, binding: 0u32, format: VK_FORMAT_R32G32B32A32_SFLOAT, offset: 24u32 },
+    ]
+    let vinput = VkPipelineVertexInputStateCreateInfo {
+        s_type: VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO
+        vertex_binding_description_count: 1u32
+        p_vertex_binding_descriptions: Sdl.raw_addr_bind(binding, 0, std.ffi.CSize.from_u64(0u64))
+        vertex_attribute_description_count: 3u32
+        p_vertex_attribute_descriptions: Sdl.raw_addr_attrs(attrs, 0, std.ffi.CSize.from_u64(0u64))
+    }
+    let iasm = VkPipelineInputAssemblyStateCreateInfo {
+        s_type: VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO
+        topology: VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST
+    }
+    let vp = VkPipelineViewportStateCreateInfo {
+        s_type: VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO
+        viewport_count: 1u32
+        scissor_count: 1u32
+    }
+    let rast = VkPipelineRasterizationStateCreateInfo {
+        s_type: VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO
+        polygon_mode: VK_POLYGON_MODE_FILL
+        cull_mode: VK_CULL_MODE_BACK_BIT
+        front_face: VK_FRONT_FACE_COUNTER_CLOCKWISE
+        line_width: 1.0
+    }
+    let ms = VkPipelineMultisampleStateCreateInfo {
+        s_type: VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO
+        rasterization_samples: VK_SAMPLE_COUNT_1_BIT
+    }
+    let ds = VkPipelineDepthStencilStateCreateInfo {
+        s_type: VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO
+        depth_test_enable: 1u32
+        depth_write_enable: 1u32
+        depth_compare_op: VK_COMPARE_OP_LESS
+    }
+    let cb_att = VkPipelineColorBlendAttachmentState {
+        color_write_mask: VK_COLOR_COMPONENT_RGBA
+    }
+    let cb = VkPipelineColorBlendStateCreateInfo {
+        s_type: VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO
+        attachment_count: 1u32
+        p_attachments: Sdl.raw_addr_cb_att(cb_att, 0, std.ffi.CSize.from_u64(0u64))
+    }
+    let dyn_states: [u32] = [VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR]
+    let dyn_info = VkPipelineDynamicStateCreateInfo {
+        s_type: VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO
+        dynamic_state_count: 2u32
+        p_dynamic_states: Sdl.raw_addr_u32(dyn_states, 0, std.ffi.CSize.from_u64(0u64))
+    }
+
+    let push_ranges: [VkPushConstantRange] = [
+        VkPushConstantRange {
+            stage_flags: VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT
+            offset: 0u32
+            size: 80u32
+        },
+    ]
+    let layout_info = VkPipelineLayoutCreateInfo {
+        s_type: VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO
+        push_constant_range_count: 1u32
+        p_push_constant_ranges: Sdl.raw_addr_push(push_ranges, 0, std.ffi.CSize.from_u64(0u64))
+    }
+    let layout: u64 = 0u64
+    let lrc = Vk.create_pipeline_layout(device, layout_info, 0u64, mut layout)
+    if lrc != VK_SUCCESS { return .None }
+
+    let gp_infos: [VkGraphicsPipelineCreateInfo] = [
+        VkGraphicsPipelineCreateInfo {
+            s_type: VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO
+            stage_count: 2u32
+            p_stages: Sdl.raw_addr_stages(stages, 0, std.ffi.CSize.from_u64(0u64))
+            p_vertex_input_state: Sdl.raw_addr_vinput(vinput, 0, std.ffi.CSize.from_u64(0u64))
+            p_input_assembly_state: Sdl.raw_addr_iasm(iasm, 0, std.ffi.CSize.from_u64(0u64))
+            p_viewport_state: Sdl.raw_addr_vp(vp, 0, std.ffi.CSize.from_u64(0u64))
+            p_rasterization_state: Sdl.raw_addr_rast(rast, 0, std.ffi.CSize.from_u64(0u64))
+            p_multisample_state: Sdl.raw_addr_ms(ms, 0, std.ffi.CSize.from_u64(0u64))
+            p_depth_stencil_state: Sdl.raw_addr_ds(ds, 0, std.ffi.CSize.from_u64(0u64))
+            p_color_blend_state: Sdl.raw_addr_cb(cb, 0, std.ffi.CSize.from_u64(0u64))
+            p_dynamic_state: Sdl.raw_addr_dyn(dyn_info, 0, std.ffi.CSize.from_u64(0u64))
+            layout
+            render_pass
+            subpass: 0u32
+            base_pipeline_index: -1
+        },
+    ]
+    let pipelines: Vec<u64> = Vec.new()
+    pipelines.push(0u64)
+    let prc = Vk.create_graphics_pipelines(device, 0u64, 1u32, gp_infos, 0u64, mut pipelines)
+    defer keep(stages)
+    defer keep(binding)
+    defer keep(attrs)
+    defer keep(vinput)
+    defer keep(iasm)
+    defer keep(vp)
+    defer keep(rast)
+    defer keep(ms)
+    defer keep(ds)
+    defer keep(cb_att)
+    defer keep(cb)
+    defer keep(dyn_states)
+    defer keep(dyn_info)
+    defer keep(push_ranges)
+    if prc != VK_SUCCESS {
+        Vk.destroy_pipeline_layout(device, layout, 0u64)
+        return .None
+    }
+    .Some((layout, pipelines[0]))
+}
+
+priv fn create_swapchain_state(
+    phys: u64,
+    device: u64,
+    surface: u64,
+    mem_props: VkPhysicalDeviceMemoryProperties,
+    render_pass: u64,
+    gfx_family: u32,
+    present_family: u32,
+    win_w: u32,
+    win_h: u32,
+    color_format: u32,
+    color_space: u32,
+) -> Option<SwapchainState> needs { Vk, Sdl } {
+    let caps = VkSurfaceCapabilitiesKHR {}
+    if Vk.get_physical_device_surface_capabilities_khr(phys, surface, mut caps) != VK_SUCCESS {
+        return .None
+    }
+
+    let extent = if caps.current_extent.width != 4294967295u32 {
+        caps.current_extent
+    } else {
+        let w = std.num.clamp(win_w, caps.min_image_extent.width, caps.max_image_extent.width)
+        let h = std.num.clamp(win_h, caps.min_image_extent.height, caps.max_image_extent.height)
+        VkExtent2D { width: w, height: h }
+    }
+    if extent.width == 0u32 || extent.height == 0u32 {
+        return .None
+    }
+
+    let img_count: u32 = caps.min_image_count + 1u32
+    let clamped_count: u32 = if caps.max_image_count > 0u32 && img_count > caps.max_image_count {
+        caps.max_image_count
+    } else {
+        img_count
+    }
+
+    let families: [u32] = [gfx_family, present_family]
+    let sharing_mode: u32 = if gfx_family != present_family { VK_SHARING_MODE_CONCURRENT } else { VK_SHARING_MODE_EXCLUSIVE }
+    let fam_count: u32 = if gfx_family != present_family { 2u32 } else { 0u32 }
+    let fam_ptr: u64 = if gfx_family != present_family {
+        Sdl.raw_addr_u32(families, 0, std.ffi.CSize.from_u64(0u64))
+    } else {
+        0u64
+    }
+
+    let sc_info = VkSwapchainCreateInfoKHR {
+        s_type: VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR
+        surface
+        min_image_count: clamped_count
+        image_format: color_format
+        image_color_space: color_space
+        image_extent: extent
+        image_array_layers: 1u32
+        image_usage: VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT
+        image_sharing_mode: sharing_mode
+        queue_family_index_count: fam_count
+        p_queue_family_indices: fam_ptr
+        pre_transform: caps.current_transform
+        composite_alpha: VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR
+        present_mode: VK_PRESENT_MODE_FIFO_KHR
+        clipped: 1u32
+        old_swapchain: 0u64
+    }
+    let swapchain: u64 = 0u64
+    let sc_rc = Vk.create_swapchain_khr(device, sc_info, 0u64, mut swapchain)
+    defer keep(families)
+    if sc_rc != VK_SUCCESS { return .None }
+
+    let actual_count: u32 = 0u32
+    let _ = Vk.get_swapchain_images_khr(device, swapchain, mut actual_count, .None)
+    let images: Vec<u64> = Vec.with_capacity(actual_count.to_u64())
+    for _ in 0..actual_count.to_u64() { images.push(0u64) }
+    let _ = Vk.get_swapchain_images_khr(device, swapchain, mut actual_count, .Some(images.view_of()))
+
+    let views: Vec<u64> = Vec.with_capacity(images.len())
+    for img in images {
+        let vinfo = VkImageViewCreateInfo {
+            s_type: VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO
+            image: img
+            view_type: VK_IMAGE_VIEW_TYPE_2D
+            format: color_format
+            subresource_range: VkImageSubresourceRange {
+                aspect_mask: VK_IMAGE_ASPECT_COLOR_BIT
+                base_mip_level: 0u32
+                level_count: 1u32
+                base_array_layer: 0u32
+                layer_count: 1u32
+            }
+        }
+        let view: u64 = 0u64
+        if Vk.create_image_view(device, vinfo, 0u64, mut view) != VK_SUCCESS {
+            for ev in views { Vk.destroy_image_view(device, ev, 0u64) }
+            Vk.destroy_swapchain_khr(device, swapchain, 0u64)
+            return .None
+        }
+        views.push(view)
+    }
+
+    // Depth image (D32_SFLOAT)
+    let dinfo = VkImageCreateInfo {
+        s_type: VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO
+        image_type: VK_IMAGE_TYPE_2D
+        format: VK_FORMAT_D32_SFLOAT
+        extent: VkExtent3D { width: extent.width, height: extent.height, depth: 1u32 }
+        mip_levels: 1u32
+        array_layers: 1u32
+        samples: VK_SAMPLE_COUNT_1_BIT
+        tiling: VK_IMAGE_TILING_OPTIMAL
+        usage: VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT
+        sharing_mode: VK_SHARING_MODE_EXCLUSIVE
+        initial_layout: VK_IMAGE_LAYOUT_UNDEFINED
+    }
+    let depth_image: u64 = 0u64
+    if Vk.create_image(device, dinfo, 0u64, mut depth_image) != VK_SUCCESS {
+        for ev in views { Vk.destroy_image_view(device, ev, 0u64) }
+        Vk.destroy_swapchain_khr(device, swapchain, 0u64)
+        return .None
+    }
+    let dreqs = VkMemoryRequirements {}
+    Vk.get_image_memory_requirements(device, depth_image, mut dreqs)
+    let .Some(dmem_type) = find_memory_type(mem_props, dreqs.memory_type_bits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) else {
+        Vk.destroy_image(device, depth_image, 0u64)
+        for ev in views { Vk.destroy_image_view(device, ev, 0u64) }
+        Vk.destroy_swapchain_khr(device, swapchain, 0u64)
+        return .None
+    }
+    let dalloc = VkMemoryAllocateInfo {
+        s_type: VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO
+        allocation_size: dreqs.size
+        memory_type_index: dmem_type
+    }
+    let depth_mem: u64 = 0u64
+    if Vk.allocate_memory(device, dalloc, 0u64, mut depth_mem) != VK_SUCCESS {
+        Vk.destroy_image(device, depth_image, 0u64)
+        for ev in views { Vk.destroy_image_view(device, ev, 0u64) }
+        Vk.destroy_swapchain_khr(device, swapchain, 0u64)
+        return .None
+    }
+    let _ = Vk.bind_image_memory(device, depth_image, depth_mem, 0u64)
+
+    let dvinfo = VkImageViewCreateInfo {
+        s_type: VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO
+        image: depth_image
+        view_type: VK_IMAGE_VIEW_TYPE_2D
+        format: VK_FORMAT_D32_SFLOAT
+        subresource_range: VkImageSubresourceRange {
+            aspect_mask: VK_IMAGE_ASPECT_DEPTH_BIT
+            base_mip_level: 0u32
+            level_count: 1u32
+            base_array_layer: 0u32
+            layer_count: 1u32
+        }
+    }
+    let depth_view: u64 = 0u64
+    if Vk.create_image_view(device, dvinfo, 0u64, mut depth_view) != VK_SUCCESS {
+        Vk.free_memory(device, depth_mem, 0u64)
+        Vk.destroy_image(device, depth_image, 0u64)
+        for ev in views { Vk.destroy_image_view(device, ev, 0u64) }
+        Vk.destroy_swapchain_khr(device, swapchain, 0u64)
+        return .None
+    }
+
+    let framebuffers: Vec<u64> = Vec.with_capacity(views.len())
+    for v in views {
+        let fb_atts: [u64] = [v, depth_view]
+        let fb_info = VkFramebufferCreateInfo {
+            s_type: VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO
+            render_pass
+            attachment_count: 2u32
+            p_attachments: Sdl.raw_addr_u64(fb_atts, 0, std.ffi.CSize.from_u64(0u64))
+            width: extent.width
+            height: extent.height
+            layers: 1u32
+        }
+        let fb: u64 = 0u64
+        let fb_rc = Vk.create_framebuffer(device, fb_info, 0u64, mut fb)
+        defer keep(fb_atts)
+        if fb_rc != VK_SUCCESS {
+            for efb in framebuffers { Vk.destroy_framebuffer(device, efb, 0u64) }
+            Vk.destroy_image_view(device, depth_view, 0u64)
+            Vk.free_memory(device, depth_mem, 0u64)
+            Vk.destroy_image(device, depth_image, 0u64)
+            for ev in views { Vk.destroy_image_view(device, ev, 0u64) }
+            Vk.destroy_swapchain_khr(device, swapchain, 0u64)
+            return .None
+        }
+        framebuffers.push(fb)
+    }
+
+    .Some(SwapchainState {
+        swapchain
+        format: color_format
+        extent
+        images
+        views
+        depth_image
+        depth_mem
+        depth_view
+        framebuffers
+    })
+}
+
+priv fn run_app() -> u8 needs { Sdl, Vk, std.sys.Fs, std.sys.Stdio } {
+    if !Sdl.init(SDL_INIT_VIDEO) {
+        log_err("SDL_Init failed")
+        return 1u8
+    }
+    defer Sdl.quit()
+
+    let title = c"blood3d — Cornell Box (Vulkan + SDL3)"
+    let flags: u64 = SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE
+    let window: u64 = Sdl.create_window(title, 1024, 768, flags)
+    if window == 0u64 {
+        log_err("SDL_CreateWindow failed")
+        return 1u8
+    }
+    defer Sdl.destroy_window(window)
+
+    let ext_count: u32 = 0u32
+    let ext_ptr: u64 = Sdl.vulkan_get_instance_extensions(mut ext_count)
+    if ext_ptr == 0u64 || ext_count == 0u32 {
+        log_err("SDL_Vulkan_GetInstanceExtensions failed")
+        return 1u8
+    }
+
+    let app_name = c"blood3d"
+    let app_info = VkApplicationInfo {
+        s_type: VK_STRUCTURE_TYPE_APPLICATION_INFO
+        p_application_name: std.ffi.CStr.as_ptr(app_name)
+        application_version: VK_API_VERSION_1_0
+        p_engine_name: std.ffi.CStr.as_ptr(app_name)
+        engine_version: VK_API_VERSION_1_0
+        api_version: VK_API_VERSION_1_0
+    }
+    let inst_info = VkInstanceCreateInfo {
+        s_type: VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO
+        p_application_info: Sdl.raw_addr_app(app_info, 0, std.ffi.CSize.from_u64(0u64))
+        enabled_extension_count: ext_count
+        pp_enabled_extension_names: ext_ptr
+    }
+    let instance: u64 = 0u64
+    let inst_rc = Vk.create_instance(inst_info, 0u64, mut instance)
+    defer keep(app_info)
+    if inst_rc != VK_SUCCESS {
+        log_err("vkCreateInstance failed: ${inst_rc}")
+        return 1u8
+    }
+    defer Vk.destroy_instance(instance, 0u64)
+
+    let surface: u64 = 0u64
+    if !Sdl.vulkan_create_surface(window, instance, 0u64, mut surface) {
+        log_err("SDL_Vulkan_CreateSurface failed")
+        return 1u8
+    }
+    defer Sdl.vulkan_destroy_surface(instance, surface, 0u64)
+
+    // Pick physical device & queue families
+    let dev_count: u32 = 0u32
+    let _ = Vk.enumerate_physical_devices(instance, mut dev_count, .None)
+    if dev_count == 0u32 {
+        log_err("No Vulkan physical devices found")
+        return 1u8
+    }
+    let phys_list: Vec<u64> = Vec.with_capacity(dev_count.to_u64())
+    for _ in 0..dev_count.to_u64() { phys_list.push(0u64) }
+    let _ = Vk.enumerate_physical_devices(instance, mut dev_count, .Some(phys_list.view_of()))
+
+    let chosen_phys: u64 = 0u64
+    let gfx_family: u32 = 0u32
+    let present_family: u32 = 0u32
+    let found_dev: bool = false
+
+    for p in phys_list {
+        if found_dev { break }
+        let qcount: u32 = 0u32
+        Vk.get_physical_device_queue_family_properties(p, mut qcount, .None)
+        if qcount == 0u32 { continue }
+        let qprops: Vec<VkQueueFamilyProperties> = Vec.with_capacity(qcount.to_u64())
+        for _ in 0..qcount.to_u64() { qprops.push(VkQueueFamilyProperties {}) }
+        Vk.get_physical_device_queue_family_properties(p, mut qcount, .Some(qprops.view_of()))
+
+        let g_idx: Option<u32> = .None
+        let p_idx: Option<u32> = .None
+        for qi in 0..qcount.to_u64() {
+            if (qprops[qi].queue_flags & VK_QUEUE_GRAPHICS_BIT) != 0u32 && g_idx is .None {
+                g_idx = .Some(qi.to_u32())
+            }
+            let sup: u32 = 0u32
+            let _ = Vk.get_physical_device_surface_support_khr(p, qi.to_u32(), surface, mut sup)
+            if sup != 0u32 && p_idx is .None {
+                p_idx = .Some(qi.to_u32())
+            }
+        }
+        match (g_idx, p_idx) {
+            (.Some(g), .Some(pr)) => {
+                chosen_phys = p
+                gfx_family = g
+                present_family = pr
+                found_dev = true
+            }
+            _ => {}
+        }
+    }
+    if !found_dev {
+        log_err("No GPU with graphics + present queues found")
+        return 1u8
+    }
+
+    let mem_props = VkPhysicalDeviceMemoryProperties {
+        memory_types: [VkMemoryType {}; 32]
+        memory_heaps: [VkMemoryHeap {}; 16]
+    }
+    Vk.get_physical_device_memory_properties(chosen_phys, mut mem_props)
+
+    // Create logical device
+    let prio: [f32] = [1.0]
+    let prio_ptr: u64 = Sdl.raw_addr_f32(prio, 0, std.ffi.CSize.from_u64(0u64))
+    let q_infos: Vec<VkDeviceQueueCreateInfo> = Vec.new()
+    q_infos.push(VkDeviceQueueCreateInfo {
+        s_type: VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO
+        queue_family_index: gfx_family
+        queue_count: 1u32
+        p_queue_priorities: prio_ptr
+    })
+    if present_family != gfx_family {
+        q_infos.push(VkDeviceQueueCreateInfo {
+            s_type: VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO
+            queue_family_index: present_family
+            queue_count: 1u32
+            p_queue_priorities: prio_ptr
+        })
+    }
+    let sc_ext_name = c"VK_KHR_swapchain"
+    let dev_exts: [u64] = [std.ffi.CStr.as_ptr(sc_ext_name)]
+    let q_info_ptr: u64 = Sdl.raw_addr_queue(q_infos[0], 0, std.ffi.CSize.from_u64(0u64))
+    let dev_info = VkDeviceCreateInfo {
+        s_type: VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO
+        queue_create_info_count: q_infos.len().to_u32()
+        p_queue_create_infos: q_info_ptr
+        enabled_extension_count: 1u32
+        pp_enabled_extension_names: Sdl.raw_addr_u64(dev_exts, 0, std.ffi.CSize.from_u64(0u64))
+    }
+    let device: u64 = 0u64
+    let dev_rc = Vk.create_device(chosen_phys, dev_info, 0u64, mut device)
+    defer keep(prio)
+    defer keep(q_infos)
+    defer keep(dev_exts)
+    if dev_rc != VK_SUCCESS {
+        log_err("vkCreateDevice failed: ${dev_rc}")
+        return 1u8
+    }
+    defer Vk.destroy_device(device, 0u64)
+
+    let gfx_queue: u64 = 0u64
+    let present_queue: u64 = 0u64
+    Vk.get_device_queue(device, gfx_family, 0u32, mut gfx_queue)
+    Vk.get_device_queue(device, present_family, 0u32, mut present_queue)
+
+    // Pick surface format (prefer B8G8R8A8_SRGB)
+    let fmt_count: u32 = 0u32
+    let _ = Vk.get_physical_device_surface_formats_khr(chosen_phys, surface, mut fmt_count, .None)
+    let fmts: Vec<VkSurfaceFormatKHR> = Vec.with_capacity(fmt_count.to_u64())
+    for _ in 0..fmt_count.to_u64() { fmts.push(VkSurfaceFormatKHR {}) }
+    let _ = Vk.get_physical_device_surface_formats_khr(chosen_phys, surface, mut fmt_count, .Some(fmts.view_of()))
+    let color_format: u32 = fmts[0].format
+    let color_space: u32 = fmts[0].color_space
+    for f in fmts {
+        if f.format == VK_FORMAT_B8G8R8A8_SRGB && f.color_space == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR {
+            color_format = f.format
+            color_space = f.color_space
+        }
+    }
+
+    let .Some(render_pass) = create_render_pass(device, color_format) else {
+        log_err("create_render_pass failed")
+        return 1u8
+    }
+    defer Vk.destroy_render_pass(device, render_pass, 0u64)
+
+    // Load SPIR-V shaders
+    let vert_res: Result<std.bytes.Bytes, std.sys.IoError> = try {
+        .Ok(std.sys.Fs.read_regular_bounded("shaders/cornell.vert.spv", 1048576u64)?)
+    } catch {
+        e => .Err(e)
+    }
+    let vert_bytes = match (vert_res) {
+        .Ok(b) => b
+        .Err(_) => {
+            log_err("Failed to read shaders/cornell.vert.spv")
+            return 1u8
+        }
+    }
+    let frag_res: Result<std.bytes.Bytes, std.sys.IoError> = try {
+        .Ok(std.sys.Fs.read_regular_bounded("shaders/cornell.frag.spv", 1048576u64)?)
+    } catch {
+        e => .Err(e)
+    }
+    let frag_bytes = match (frag_res) {
+        .Ok(b) => b
+        .Err(_) => {
+            log_err("Failed to read shaders/cornell.frag.spv")
+            return 1u8
+        }
+    }
+
+    let .Some((pipe_layout, pipeline)) = create_graphics_pipeline(
+        device, render_pass, vert_bytes.view_of(), frag_bytes.view_of(),
+    ) else {
+        log_err("create_graphics_pipeline failed")
+        return 1u8
+    }
+    defer Vk.destroy_pipeline(device, pipeline, 0u64)
+    defer Vk.destroy_pipeline_layout(device, pipe_layout, 0u64)
+
+    // Load Cornell box mesh from models/cornell-box.obj
+    let mesh_res: Result<Mesh, std.sys.IoError> = try {
+        let b = std.sys.Fs.read_regular_bounded("models/cornell-box.obj", 16777216u64)?
+        let text = b.to_str() ?? ""
+        .Ok(parse_obj(text))
+    } catch {
+        e => .Err(e)
+    }
+    let mesh = match (mesh_res) {
+        .Ok(m) if m.indices.len() > 0u64 => m
+        _ => {
+            log_err("Failed to load models/cornell-box.obj")
+            return 1u8
+        }
+    }
+    let vbytes = vertices_to_bytes(mesh.vertices.view_of())
+    let ibytes = indices_to_bytes(mesh.indices.view_of())
+    let index_count: u32 = mesh.indices.len().to_u32()
+    let target = math.Vec3.scale(math.Vec3.add(mesh.bounds_min, mesh.bounds_max), 0.5)
+    let span_y: f32 = mesh.bounds_max.y - mesh.bounds_min.y
+    let cam_dist: f32 = span_y * 1.85
+
+    let .Some((vbuf, vmem)) = create_buffer_with_data(device, mem_props, vbytes.view_of(), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT) else {
+        log_err("Failed to create vertex buffer")
+        return 1u8
+    }
+    defer Vk.free_memory(device, vmem, 0u64)
+    defer Vk.destroy_buffer(device, vbuf, 0u64)
+
+    let .Some((ibuf, imem)) = create_buffer_with_data(device, mem_props, ibytes.view_of(), VK_BUFFER_USAGE_INDEX_BUFFER_BIT) else {
+        log_err("Failed to create index buffer")
+        return 1u8
+    }
+    defer Vk.free_memory(device, imem, 0u64)
+    defer Vk.destroy_buffer(device, ibuf, 0u64)
+
+    // Initial swapchain
+    let win_w: i32 = 1024
+    let win_h: i32 = 768
+    let _ = Sdl.get_window_size_in_pixels(window, mut win_w, mut win_h)
+    let .Some(sc) = create_swapchain_state(
+        chosen_phys, device, surface, mem_props, render_pass,
+        gfx_family, present_family, win_w.to_u32(), win_h.to_u32(),
+        color_format, color_space,
+    ) else {
+        log_err("create_swapchain_state failed")
+        return 1u8
+    }
+
+    // Command pool & buffer
+    let pool_info = VkCommandPoolCreateInfo {
+        s_type: VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO
+        flags: VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT
+        queue_family_index: gfx_family
+    }
+    let cmd_pool: u64 = 0u64
+    if Vk.create_command_pool(device, pool_info, 0u64, mut cmd_pool) != VK_SUCCESS {
+        destroy_swapchain_state(device, move sc)
+        log_err("vkCreateCommandPool failed")
+        return 1u8
+    }
+    defer Vk.destroy_command_pool(device, cmd_pool, 0u64)
+
+    let alloc_info = VkCommandBufferAllocateInfo {
+        s_type: VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO
+        command_pool: cmd_pool
+        level: VK_COMMAND_BUFFER_LEVEL_PRIMARY
+        command_buffer_count: 1u32
+    }
+    let cmd_bufs: Vec<u64> = Vec.new()
+    cmd_bufs.push(0u64)
+    if Vk.allocate_command_buffers(device, alloc_info, mut cmd_bufs) != VK_SUCCESS {
+        destroy_swapchain_state(device, move sc)
+        log_err("vkAllocateCommandBuffers failed")
+        return 1u8
+    }
+    let cmd: u64 = cmd_bufs[0]
+
+    // Sync objects
+    let sem_info = VkSemaphoreCreateInfo { s_type: VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO }
+    let fence_info = VkFenceCreateInfo {
+        s_type: VK_STRUCTURE_TYPE_FENCE_CREATE_INFO
+        flags: VK_FENCE_CREATE_SIGNALED_BIT
+    }
+    let img_avail_sem: u64 = 0u64
+    let render_done_sem: u64 = 0u64
+    let in_flight_fence: u64 = 0u64
+    let _ = Vk.create_semaphore(device, sem_info, 0u64, mut img_avail_sem)
+    let _ = Vk.create_semaphore(device, sem_info, 0u64, mut render_done_sem)
+    let _ = Vk.create_fence(device, fence_info, 0u64, mut in_flight_fence)
+    defer Vk.destroy_fence(device, in_flight_fence, 0u64)
+    defer Vk.destroy_semaphore(device, render_done_sem, 0u64)
+    defer Vk.destroy_semaphore(device, img_avail_sem, 0u64)
+
+    log_out("Cornell box ready! Controls: Esc=quit, Space=toggle orbit, R=reset camera, Left-drag=orbit")
+
+    let event_buf: Vec<u8> = Vec.with_capacity(128u64)
+    for _ in 0..128u64 { event_buf.push(0u8) }
+
+    let running: bool = true
+    let need_recreate: bool = false
+    let yaw: f32 = 0.0
+    let pitch: f32 = 0.02
+    let auto_orbit: bool = false
+    let last_ns: u64 = std.perf.now_ns()
+
+    while running {
+        while Sdl.poll_event(mut event_buf) {
+            let ev_type = read_u32_le(event_buf.view_of(), 0u64)
+            if ev_type == SDL_EVENT_QUIT {
+                running = false
+            } else if ev_type == SDL_EVENT_WINDOW_RESIZED {
+                need_recreate = true
+            } else if ev_type == SDL_EVENT_KEY_DOWN {
+                let key = read_u32_le(event_buf.view_of(), 28u64)
+                if key == SDLK_ESCAPE {
+                    running = false
+                } else if key == SDLK_SPACE {
+                    auto_orbit = !auto_orbit
+                } else if key == SDLK_R {
+                    yaw = 0.0
+                    pitch = 0.02
+                }
+            } else if ev_type == SDL_EVENT_MOUSE_MOTION {
+                let mx: f32 = 0.0
+                let my: f32 = 0.0
+                let btns = Sdl.get_mouse_state(mut mx, mut my)
+                if (btns & 1u32) != 0u32 {
+                    let dx = read_f32_le(event_buf.view_of(), 36u64)
+                    let dy = read_f32_le(event_buf.view_of(), 40u64)
+                    yaw = yaw - dx * 0.006
+                    pitch = std.num.clamp(pitch + dy * 0.004, -0.45, 0.45)
+                }
+            }
+        }
+        if !running { break }
+
+        let now_ns = std.perf.now_ns()
+        let dt_ns = now_ns - last_ns
+        last_ns = now_ns
+        let dt: f32 = (dt_ns.to_f64() / 1000000000.0).to_f32()
+        if auto_orbit {
+            yaw = yaw + dt * 0.45
+        }
+
+        if need_recreate {
+            let _ = Vk.device_wait_idle(device)
+            let nw: i32 = 0
+            let nh: i32 = 0
+            let _ = Sdl.get_window_size_in_pixels(window, mut nw, mut nh)
+            if nw > 0 && nh > 0 {
+                destroy_swapchain_state(device, move sc)
+                let .Some(new_sc) = create_swapchain_state(
+                    chosen_phys, device, surface, mem_props, render_pass,
+                    gfx_family, present_family, nw.to_u32(), nh.to_u32(),
+                    color_format, color_space,
+                ) else {
+                    log_err("Swapchain recreation failed")
+                    return 1u8
+                }
+                sc = new_sc
+                need_recreate = false
+            } else {
+                continue
+            }
+        }
+
+        let fences: [u64] = [in_flight_fence]
+        let _ = Vk.wait_for_fences(device, 1u32, fences, 1u32, 18446744073709551615u64)
+
+        let image_index: u32 = 0u32
+        let acq_rc = Vk.acquire_next_image_khr(
+            device, sc.swapchain, 18446744073709551615u64, img_avail_sem, 0u64, mut image_index,
+        )
+        if acq_rc == VK_ERROR_OUT_OF_DATE_KHR {
+            need_recreate = true
+            continue
+        }
+        let _ = Vk.reset_fences(device, 1u32, fences)
+
+        let _ = Vk.reset_command_buffer(cmd, 0u32)
+        let begin_info = VkCommandBufferBeginInfo { s_type: VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO }
+        let _ = Vk.begin_command_buffer(cmd, begin_info)
+
+        let clears: [VkClearValue] = [
+            VkClearValue { a: 0.02, b: 0.02, c: 0.025, d: 1.0 },
+            VkClearValue { a: 1.0, b: 0.0, c: 0.0, d: 0.0 },
+        ]
+        let rp_begin = VkRenderPassBeginInfo {
+            s_type: VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO
+            render_pass
+            framebuffer: sc.framebuffers[image_index.to_u64()]
+            render_area: VkRect2D {
+                offset: VkOffset2D { x: 0, y: 0 }
+                extent: sc.extent
+            }
+            clear_value_count: 2u32
+            p_clear_values: Sdl.raw_addr_clears(clears, 0, std.ffi.CSize.from_u64(0u64))
+        }
+        Vk.cmd_begin_render_pass(cmd, rp_begin, 0u32)
+        defer keep(clears)
+
+        Vk.cmd_bind_pipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline)
+
+        let viewports: [VkViewport] = [
+            VkViewport {
+                x: 0.0
+                y: 0.0
+                width: sc.extent.width.to_f32()
+                height: sc.extent.height.to_f32()
+                min_depth: 0.0
+                max_depth: 1.0
+            },
+        ]
+        Vk.cmd_set_viewport(cmd, 0u32, 1u32, viewports)
+
+        let scissors: [VkRect2D] = [
+            VkRect2D {
+                offset: VkOffset2D { x: 0, y: 0 }
+                extent: sc.extent
+            },
+        ]
+        Vk.cmd_set_scissor(cmd, 0u32, 1u32, scissors)
+
+        // Camera orbiting the center of the loaded Cornell box OBJ
+        let cx: f32 = target.x + cam_dist * (yaw.sin() * pitch.cos())
+        let cy: f32 = target.y + cam_dist * pitch.sin()
+        let cz: f32 = target.z + cam_dist * (yaw.cos() * pitch.cos())
+        let cam_pos = math.Vec3.new(cx, cy, cz)
+
+        let aspect: f32 = sc.extent.width.to_f32() / sc.extent.height.to_f32()
+        let view_mat = math.Mat4.look_at_rh(cam_pos, target, math.Vec3.Y)
+        let proj_mat = math.Mat4.perspective_rh_zo(0.68, aspect, 0.1, 100.0)
+        // Flip Y for Vulkan clip space
+        let proj_vk = math.Mat4 {
+            x_axis: proj_mat.x_axis
+            y_axis: math.Vec4 { x: proj_mat.y_axis.x, y: -proj_mat.y_axis.y, z: proj_mat.y_axis.z, w: proj_mat.y_axis.w }
+            z_axis: proj_mat.z_axis
+            w_axis: proj_mat.w_axis
+        }
+        let mvp = math.Mat4.mul(proj_vk, view_mat)
+        let push = mat4_to_push(mvp, cam_pos)
+
+        Vk.cmd_push_constants(
+            cmd, pipe_layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+            0u32, 80u32, push,
+        )
+
+        let vbufs: [u64] = [vbuf]
+        let voffs: [u64] = [0u64]
+        Vk.cmd_bind_vertex_buffers(cmd, 0u32, 1u32, vbufs, voffs)
+        Vk.cmd_bind_index_buffer(cmd, ibuf, 0u64, VK_INDEX_TYPE_UINT32)
+        Vk.cmd_draw_indexed(cmd, index_count, 1u32, 0u32, 0, 0u32)
+
+        Vk.cmd_end_render_pass(cmd)
+        let _ = Vk.end_command_buffer(cmd)
+
+        let wait_sems: [u64] = [img_avail_sem]
+        let wait_stages: [u32] = [VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT]
+        let sig_sems: [u64] = [render_done_sem]
+        let submit_cmds: [u64] = [cmd]
+        let submits: [VkSubmitInfo] = [
+            VkSubmitInfo {
+                s_type: VK_STRUCTURE_TYPE_SUBMIT_INFO
+                wait_semaphore_count: 1u32
+                p_wait_semaphores: Sdl.raw_addr_u64(wait_sems, 0, std.ffi.CSize.from_u64(0u64))
+                p_wait_dst_stage_mask: Sdl.raw_addr_u32(wait_stages, 0, std.ffi.CSize.from_u64(0u64))
+                command_buffer_count: 1u32
+                p_command_buffers: Sdl.raw_addr_u64(submit_cmds, 0, std.ffi.CSize.from_u64(0u64))
+                signal_semaphore_count: 1u32
+                p_signal_semaphores: Sdl.raw_addr_u64(sig_sems, 0, std.ffi.CSize.from_u64(0u64))
+            },
+        ]
+        let _ = Vk.queue_submit(gfx_queue, 1u32, submits, in_flight_fence)
+        defer keep(wait_sems)
+        defer keep(wait_stages)
+        defer keep(sig_sems)
+        defer keep(submit_cmds)
+
+        let sc_arr: [u64] = [sc.swapchain]
+        let idx_arr: [u32] = [image_index]
+        let pres = VkPresentInfoKHR {
+            s_type: VK_STRUCTURE_TYPE_PRESENT_INFO_KHR
+            wait_semaphore_count: 1u32
+            p_wait_semaphores: Sdl.raw_addr_u64(sig_sems, 0, std.ffi.CSize.from_u64(0u64))
+            swapchain_count: 1u32
+            p_swapchains: Sdl.raw_addr_u64(sc_arr, 0, std.ffi.CSize.from_u64(0u64))
+            p_image_indices: Sdl.raw_addr_u32(idx_arr, 0, std.ffi.CSize.from_u64(0u64))
+        }
+        let pres_rc = Vk.queue_present_khr(present_queue, pres)
+        defer keep(sc_arr)
+        defer keep(idx_arr)
+        if pres_rc == VK_ERROR_OUT_OF_DATE_KHR || pres_rc == VK_SUBOPTIMAL_KHR {
+            need_recreate = true
+        }
+    }
+
+    let _ = Vk.device_wait_idle(device)
+    destroy_swapchain_state(device, move sc)
+    0u8
+}
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    provide { Sdl } {
+        provide { Vk } {
+            run_app()
+        }
+    }
+}
+
+test "abi struct sizes" {
+    assert std.mem.size_of<Vertex>() == 40u64
+    assert std.mem.size_of<PushConstants>() == 80u64
+    assert std.mem.size_of<VkExtent2D>() == 8u64
+    assert std.mem.size_of<VkExtent3D>() == 12u64
+    assert std.mem.size_of<VkClearValue>() == 16u64
+}

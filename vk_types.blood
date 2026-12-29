@@ -1,0 +1,714 @@
+namespace blood3d
+
+// Direct Vulkan 1.0 C ABI types & constants for x86_64 Linux (SysV ABI).
+// Handles are kept as u64 (0 == VK_NULL_HANDLE) to avoid NULL traps in
+// out-params and struct fields.
+
+pub const VK_NULL_HANDLE: u64 = 0u64
+
+// VkResult
+pub const VK_SUCCESS: i32 = 0
+pub const VK_SUBOPTIMAL_KHR: i32 = 1000001003
+pub const VK_ERROR_OUT_OF_DATE_KHR: i32 = -1000001004
+
+// API Version: VK_MAKE_API_VERSION(0, 1, 0, 0)
+pub const VK_API_VERSION_1_0: u32 = 4194304u32
+
+// VkStructureType
+pub const VK_STRUCTURE_TYPE_APPLICATION_INFO: u32 = 0u32
+pub const VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO: u32 = 1u32
+pub const VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO: u32 = 2u32
+pub const VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO: u32 = 3u32
+pub const VK_STRUCTURE_TYPE_SUBMIT_INFO: u32 = 4u32
+pub const VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO: u32 = 5u32
+pub const VK_STRUCTURE_TYPE_FENCE_CREATE_INFO: u32 = 8u32
+pub const VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO: u32 = 9u32
+pub const VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO: u32 = 12u32
+pub const VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO: u32 = 14u32
+pub const VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO: u32 = 15u32
+pub const VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO: u32 = 16u32
+pub const VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO: u32 = 18u32
+pub const VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO: u32 = 19u32
+pub const VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO: u32 = 20u32
+pub const VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO: u32 = 22u32
+pub const VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO: u32 = 23u32
+pub const VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO: u32 = 24u32
+pub const VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO: u32 = 25u32
+pub const VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO: u32 = 26u32
+pub const VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO: u32 = 27u32
+pub const VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO: u32 = 28u32
+pub const VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO: u32 = 30u32
+pub const VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO: u32 = 38u32
+pub const VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO: u32 = 37u32
+pub const VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO: u32 = 39u32
+pub const VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO: u32 = 40u32
+pub const VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO: u32 = 42u32
+pub const VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO: u32 = 43u32
+pub const VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR: u32 = 1000001000u32
+pub const VK_STRUCTURE_TYPE_PRESENT_INFO_KHR: u32 = 1000001001u32
+
+// Formats
+pub const VK_FORMAT_B8G8R8A8_SRGB: u32 = 50u32
+pub const VK_FORMAT_R8G8B8A8_SRGB: u32 = 43u32
+pub const VK_FORMAT_R32G32B32_SFLOAT: u32 = 106u32
+pub const VK_FORMAT_R32G32B32A32_SFLOAT: u32 = 109u32
+pub const VK_FORMAT_D32_SFLOAT: u32 = 126u32
+
+// Color space & present modes
+pub const VK_COLOR_SPACE_SRGB_NONLINEAR_KHR: u32 = 0u32
+pub const VK_PRESENT_MODE_FIFO_KHR: u32 = 2u32
+pub const VK_PRESENT_MODE_MAILBOX_KHR: u32 = 1u32
+
+// Flags & enums
+pub const VK_QUEUE_GRAPHICS_BIT: u32 = 1u32
+pub const VK_IMAGE_TYPE_2D: u32 = 1u32
+pub const VK_IMAGE_VIEW_TYPE_2D: u32 = 1u32
+pub const VK_IMAGE_TILING_OPTIMAL: u32 = 0u32
+pub const VK_SHARING_MODE_EXCLUSIVE: u32 = 0u32
+pub const VK_SHARING_MODE_CONCURRENT: u32 = 1u32
+pub const VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT: u32 = 16u32
+pub const VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT: u32 = 32u32
+pub const VK_IMAGE_ASPECT_COLOR_BIT: u32 = 1u32
+pub const VK_IMAGE_ASPECT_DEPTH_BIT: u32 = 2u32
+pub const VK_IMAGE_LAYOUT_UNDEFINED: u32 = 0u32
+pub const VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL: u32 = 2u32
+pub const VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL: u32 = 3u32
+pub const VK_IMAGE_LAYOUT_PRESENT_SRC_KHR: u32 = 1000001002u32
+pub const VK_ATTACHMENT_LOAD_OP_CLEAR: u32 = 1u32
+pub const VK_ATTACHMENT_LOAD_OP_DONT_CARE: u32 = 2u32
+pub const VK_ATTACHMENT_STORE_OP_STORE: u32 = 0u32
+pub const VK_ATTACHMENT_STORE_OP_DONT_CARE: u32 = 1u32
+pub const VK_SAMPLE_COUNT_1_BIT: u32 = 1u32
+pub const VK_PIPELINE_BIND_POINT_GRAPHICS: u32 = 0u32
+pub const VK_SUBPASS_EXTERNAL: u32 = 4294967295u32
+pub const VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT: u32 = 256u32
+pub const VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT: u32 = 1024u32
+pub const VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT: u32 = 256u32
+pub const VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT: u32 = 1024u32
+pub const VK_SHADER_STAGE_VERTEX_BIT: u32 = 1u32
+pub const VK_SHADER_STAGE_FRAGMENT_BIT: u32 = 16u32
+pub const VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST: u32 = 3u32
+pub const VK_POLYGON_MODE_FILL: u32 = 0u32
+pub const VK_CULL_MODE_NONE: u32 = 0u32
+pub const VK_CULL_MODE_BACK_BIT: u32 = 2u32
+pub const VK_FRONT_FACE_COUNTER_CLOCKWISE: u32 = 0u32
+pub const VK_COMPARE_OP_LESS: u32 = 1u32
+pub const VK_DYNAMIC_STATE_VIEWPORT: u32 = 0u32
+pub const VK_DYNAMIC_STATE_SCISSOR: u32 = 1u32
+pub const VK_VERTEX_INPUT_RATE_VERTEX: u32 = 0u32
+pub const VK_BUFFER_USAGE_VERTEX_BUFFER_BIT: u32 = 128u32
+pub const VK_BUFFER_USAGE_INDEX_BUFFER_BIT: u32 = 64u32
+pub const VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT: u32 = 1u32
+pub const VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT: u32 = 2u32
+pub const VK_MEMORY_PROPERTY_HOST_COHERENT_BIT: u32 = 4u32
+pub const VK_INDEX_TYPE_UINT32: u32 = 1u32
+pub const VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT: u32 = 2u32
+pub const VK_COMMAND_BUFFER_LEVEL_PRIMARY: u32 = 0u32
+pub const VK_FENCE_CREATE_SIGNALED_BIT: u32 = 1u32
+pub const VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR: u32 = 1u32
+pub const VK_COLOR_COMPONENT_RGBA: u32 = 15u32
+
+// SDL3 constants
+pub const SDL_INIT_VIDEO: u32 = 32u32
+pub const SDL_WINDOW_RESIZABLE: u64 = 32u64
+pub const SDL_WINDOW_VULKAN: u64 = 268435456u64
+pub const SDL_EVENT_QUIT: u32 = 256u32
+pub const SDL_EVENT_WINDOW_RESIZED: u32 = 518u32
+pub const SDL_EVENT_KEY_DOWN: u32 = 768u32
+pub const SDL_EVENT_MOUSE_MOTION: u32 = 1024u32
+pub const SDLK_ESCAPE: u32 = 27u32
+pub const SDLK_SPACE: u32 = 32u32
+pub const SDLK_R: u32 = 114u32
+
+// ---------------------------------------------------------------------------
+// @repr(C) Vulkan structs (exact x86_64 SysV ABI field order & padding)
+// ---------------------------------------------------------------------------
+
+@repr(C) @derive(Copy)
+pub struct VkExtent2D {
+    width: u32
+    height: u32
+}
+
+@repr(C) @derive(Copy)
+pub struct VkExtent3D {
+    width: u32
+    height: u32
+    depth: u32
+}
+
+@repr(C) @derive(Copy)
+pub struct VkOffset2D {
+    x: i32
+    y: i32
+}
+
+@repr(C) @derive(Copy)
+pub struct VkRect2D {
+    offset: VkOffset2D
+    extent: VkExtent2D
+}
+
+@repr(C) @derive(Copy)
+pub struct VkViewport {
+    x: f32
+    y: f32
+    width: f32
+    height: f32
+    min_depth: f32
+    max_depth: f32
+}
+
+@repr(C) @derive(Copy)
+pub struct VkApplicationInfo {
+    s_type: u32
+    p_next: u64 = 0u64
+    p_application_name: u64 = 0u64
+    application_version: u32 = 0u32
+    p_engine_name: u64 = 0u64
+    engine_version: u32 = 0u32
+    api_version: u32 = VK_API_VERSION_1_0
+}
+
+@repr(C) @derive(Copy)
+pub struct VkInstanceCreateInfo {
+    s_type: u32
+    p_next: u64 = 0u64
+    flags: u32 = 0u32
+    p_application_info: u64 = 0u64
+    enabled_layer_count: u32 = 0u32
+    pp_enabled_layer_names: u64 = 0u64
+    enabled_extension_count: u32 = 0u32
+    pp_enabled_extension_names: u64 = 0u64
+}
+
+@repr(C) @derive(Copy)
+pub struct VkQueueFamilyProperties {
+    queue_flags: u32 = 0u32
+    queue_count: u32 = 0u32
+    timestamp_valid_bits: u32 = 0u32
+    min_image_transfer_granularity: VkExtent3D = VkExtent3D { width: 0u32, height: 0u32, depth: 0u32 }
+}
+
+@repr(C) @derive(Copy)
+pub struct VkDeviceQueueCreateInfo {
+    s_type: u32
+    p_next: u64 = 0u64
+    flags: u32 = 0u32
+    queue_family_index: u32 = 0u32
+    queue_count: u32 = 0u32
+    p_queue_priorities: u64 = 0u64
+}
+
+@repr(C) @derive(Copy)
+pub struct VkDeviceCreateInfo {
+    s_type: u32
+    p_next: u64 = 0u64
+    flags: u32 = 0u32
+    queue_create_info_count: u32 = 0u32
+    p_queue_create_infos: u64 = 0u64
+    enabled_layer_count: u32 = 0u32
+    pp_enabled_layer_names: u64 = 0u64
+    enabled_extension_count: u32 = 0u32
+    pp_enabled_extension_names: u64 = 0u64
+    p_enabled_features: u64 = 0u64
+}
+
+@repr(C) @derive(Copy)
+pub struct VkSurfaceCapabilitiesKHR {
+    min_image_count: u32 = 0u32
+    max_image_count: u32 = 0u32
+    current_extent: VkExtent2D = VkExtent2D { width: 0u32, height: 0u32 }
+    min_image_extent: VkExtent2D = VkExtent2D { width: 0u32, height: 0u32 }
+    max_image_extent: VkExtent2D = VkExtent2D { width: 0u32, height: 0u32 }
+    max_image_array_layers: u32 = 0u32
+    supported_transforms: u32 = 0u32
+    current_transform: u32 = 0u32
+    supported_composite_alpha: u32 = 0u32
+    supported_usage_flags: u32 = 0u32
+}
+
+@repr(C) @derive(Copy)
+pub struct VkSurfaceFormatKHR {
+    format: u32 = 0u32
+    color_space: u32 = 0u32
+}
+
+@repr(C) @derive(Copy)
+pub struct VkSwapchainCreateInfoKHR {
+    s_type: u32
+    p_next: u64 = 0u64
+    flags: u32 = 0u32
+    surface: u64 = 0u64
+    min_image_count: u32 = 0u32
+    image_format: u32 = 0u32
+    image_color_space: u32 = 0u32
+    image_extent: VkExtent2D = VkExtent2D { width: 0u32, height: 0u32 }
+    image_array_layers: u32 = 1u32
+    image_usage: u32 = 0u32
+    image_sharing_mode: u32 = 0u32
+    queue_family_index_count: u32 = 0u32
+    p_queue_family_indices: u64 = 0u64
+    pre_transform: u32 = 0u32
+    composite_alpha: u32 = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR
+    present_mode: u32 = VK_PRESENT_MODE_FIFO_KHR
+    clipped: u32 = 1u32
+    old_swapchain: u64 = 0u64
+}
+
+@repr(C) @derive(Copy)
+pub struct VkComponentMapping {
+    r: u32 = 0u32
+    g: u32 = 0u32
+    b: u32 = 0u32
+    a: u32 = 0u32
+}
+
+@repr(C) @derive(Copy)
+pub struct VkImageSubresourceRange {
+    aspect_mask: u32 = 0u32
+    base_mip_level: u32 = 0u32
+    level_count: u32 = 1u32
+    base_array_layer: u32 = 0u32
+    layer_count: u32 = 1u32
+}
+
+@repr(C) @derive(Copy)
+pub struct VkImageViewCreateInfo {
+    s_type: u32
+    p_next: u64 = 0u64
+    flags: u32 = 0u32
+    image: u64 = 0u64
+    view_type: u32 = VK_IMAGE_VIEW_TYPE_2D
+    format: u32 = 0u32
+    components: VkComponentMapping = VkComponentMapping {}
+    subresource_range: VkImageSubresourceRange = VkImageSubresourceRange {}
+}
+
+@repr(C) @derive(Copy)
+pub struct VkImageCreateInfo {
+    s_type: u32
+    p_next: u64 = 0u64
+    flags: u32 = 0u32
+    image_type: u32 = VK_IMAGE_TYPE_2D
+    format: u32 = 0u32
+    extent: VkExtent3D = VkExtent3D { width: 1u32, height: 1u32, depth: 1u32 }
+    mip_levels: u32 = 1u32
+    array_layers: u32 = 1u32
+    samples: u32 = VK_SAMPLE_COUNT_1_BIT
+    tiling: u32 = VK_IMAGE_TILING_OPTIMAL
+    usage: u32 = 0u32
+    sharing_mode: u32 = VK_SHARING_MODE_EXCLUSIVE
+    queue_family_index_count: u32 = 0u32
+    p_queue_family_indices: u64 = 0u64
+    initial_layout: u32 = VK_IMAGE_LAYOUT_UNDEFINED
+}
+
+@repr(C) @derive(Copy)
+pub struct VkMemoryRequirements {
+    size: u64 = 0u64
+    alignment: u64 = 0u64
+    memory_type_bits: u32 = 0u32
+}
+
+@repr(C) @derive(Copy)
+pub struct VkMemoryAllocateInfo {
+    s_type: u32
+    p_next: u64 = 0u64
+    allocation_size: u64 = 0u64
+    memory_type_index: u32 = 0u32
+}
+
+@repr(C) @derive(Copy)
+pub struct VkMemoryType {
+    property_flags: u32 = 0u32
+    heap_index: u32 = 0u32
+}
+
+@repr(C) @derive(Copy)
+pub struct VkMemoryHeap {
+    size: u64 = 0u64
+    flags: u32 = 0u32
+}
+
+@repr(C) @derive(Copy)
+pub struct VkPhysicalDeviceMemoryProperties {
+    memory_type_count: u32 = 0u32
+    memory_types: [VkMemoryType; 32]
+    memory_heap_count: u32 = 0u32
+    memory_heaps: [VkMemoryHeap; 16]
+}
+
+@repr(C) @derive(Copy)
+pub struct VkBufferCreateInfo {
+    s_type: u32
+    p_next: u64 = 0u64
+    flags: u32 = 0u32
+    size: u64 = 0u64
+    usage: u32 = 0u32
+    sharing_mode: u32 = VK_SHARING_MODE_EXCLUSIVE
+    queue_family_index_count: u32 = 0u32
+    p_queue_family_indices: u64 = 0u64
+}
+
+@repr(C) @derive(Copy)
+pub struct VkShaderModuleCreateInfo {
+    s_type: u32
+    p_next: u64 = 0u64
+    flags: u32 = 0u32
+    code_size: u64 = 0u64
+    p_code: u64 = 0u64
+}
+
+@repr(C) @derive(Copy)
+pub struct VkPushConstantRange {
+    stage_flags: u32 = 0u32
+    offset: u32 = 0u32
+    size: u32 = 0u32
+}
+
+@repr(C) @derive(Copy)
+pub struct VkPipelineLayoutCreateInfo {
+    s_type: u32
+    p_next: u64 = 0u64
+    flags: u32 = 0u32
+    set_layout_count: u32 = 0u32
+    p_set_layouts: u64 = 0u64
+    push_constant_range_count: u32 = 0u32
+    p_push_constant_ranges: u64 = 0u64
+}
+
+@repr(C) @derive(Copy)
+pub struct VkAttachmentDescription {
+    flags: u32 = 0u32
+    format: u32 = 0u32
+    samples: u32 = VK_SAMPLE_COUNT_1_BIT
+    load_op: u32 = VK_ATTACHMENT_LOAD_OP_CLEAR
+    store_op: u32 = VK_ATTACHMENT_STORE_OP_STORE
+    stencil_load_op: u32 = VK_ATTACHMENT_LOAD_OP_DONT_CARE
+    stencil_store_op: u32 = VK_ATTACHMENT_STORE_OP_DONT_CARE
+    initial_layout: u32 = VK_IMAGE_LAYOUT_UNDEFINED
+    final_layout: u32 = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR
+}
+
+@repr(C) @derive(Copy)
+pub struct VkAttachmentReference {
+    attachment: u32 = 0u32
+    layout: u32 = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
+}
+
+@repr(C) @derive(Copy)
+pub struct VkSubpassDescription {
+    flags: u32 = 0u32
+    pipeline_bind_point: u32 = VK_PIPELINE_BIND_POINT_GRAPHICS
+    input_attachment_count: u32 = 0u32
+    p_input_attachments: u64 = 0u64
+    color_attachment_count: u32 = 0u32
+    p_color_attachments: u64 = 0u64
+    p_resolve_attachments: u64 = 0u64
+    p_depth_stencil_attachment: u64 = 0u64
+    preserve_attachment_count: u32 = 0u32
+    p_preserve_attachments: u64 = 0u64
+}
+
+@repr(C) @derive(Copy)
+pub struct VkSubpassDependency {
+    src_subpass: u32 = 0u32
+    dst_subpass: u32 = 0u32
+    src_stage_mask: u32 = 0u32
+    dst_stage_mask: u32 = 0u32
+    src_access_mask: u32 = 0u32
+    dst_access_mask: u32 = 0u32
+    dependency_flags: u32 = 0u32
+}
+
+@repr(C) @derive(Copy)
+pub struct VkRenderPassCreateInfo {
+    s_type: u32
+    p_next: u64 = 0u64
+    flags: u32 = 0u32
+    attachment_count: u32 = 0u32
+    p_attachments: u64 = 0u64
+    subpass_count: u32 = 0u32
+    p_subpasses: u64 = 0u64
+    dependency_count: u32 = 0u32
+    p_dependencies: u64 = 0u64
+}
+
+@repr(C) @derive(Copy)
+pub struct VkPipelineShaderStageCreateInfo {
+    s_type: u32
+    p_next: u64 = 0u64
+    flags: u32 = 0u32
+    stage: u32 = 0u32
+    module: u64 = 0u64
+    p_name: u64 = 0u64
+    p_specialization_info: u64 = 0u64
+}
+
+@repr(C) @derive(Copy)
+pub struct VkVertexInputBindingDescription {
+    binding: u32 = 0u32
+    stride: u32 = 0u32
+    input_rate: u32 = VK_VERTEX_INPUT_RATE_VERTEX
+}
+
+@repr(C) @derive(Copy)
+pub struct VkVertexInputAttributeDescription {
+    location: u32 = 0u32
+    binding: u32 = 0u32
+    format: u32 = 0u32
+    offset: u32 = 0u32
+}
+
+@repr(C) @derive(Copy)
+pub struct VkPipelineVertexInputStateCreateInfo {
+    s_type: u32
+    p_next: u64 = 0u64
+    flags: u32 = 0u32
+    vertex_binding_description_count: u32 = 0u32
+    p_vertex_binding_descriptions: u64 = 0u64
+    vertex_attribute_description_count: u32 = 0u32
+    p_vertex_attribute_descriptions: u64 = 0u64
+}
+
+@repr(C) @derive(Copy)
+pub struct VkPipelineInputAssemblyStateCreateInfo {
+    s_type: u32
+    p_next: u64 = 0u64
+    flags: u32 = 0u32
+    topology: u32 = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST
+    primitive_restart_enable: u32 = 0u32
+}
+
+@repr(C) @derive(Copy)
+pub struct VkPipelineViewportStateCreateInfo {
+    s_type: u32
+    p_next: u64 = 0u64
+    flags: u32 = 0u32
+    viewport_count: u32 = 1u32
+    p_viewports: u64 = 0u64
+    scissor_count: u32 = 1u32
+    p_scissors: u64 = 0u64
+}
+
+@repr(C) @derive(Copy)
+pub struct VkPipelineRasterizationStateCreateInfo {
+    s_type: u32
+    p_next: u64 = 0u64
+    flags: u32 = 0u32
+    depth_clamp_enable: u32 = 0u32
+    rasterizer_discard_enable: u32 = 0u32
+    polygon_mode: u32 = VK_POLYGON_MODE_FILL
+    cull_mode: u32 = VK_CULL_MODE_BACK_BIT
+    front_face: u32 = VK_FRONT_FACE_COUNTER_CLOCKWISE
+    depth_bias_enable: u32 = 0u32
+    depth_bias_constant_factor: f32 = 0.0
+    depth_bias_clamp: f32 = 0.0
+    depth_bias_slope_factor: f32 = 0.0
+    line_width: f32 = 1.0
+}
+
+@repr(C) @derive(Copy)
+pub struct VkPipelineMultisampleStateCreateInfo {
+    s_type: u32
+    p_next: u64 = 0u64
+    flags: u32 = 0u32
+    rasterization_samples: u32 = VK_SAMPLE_COUNT_1_BIT
+    sample_shading_enable: u32 = 0u32
+    min_sample_shading: f32 = 1.0
+    p_sample_mask: u64 = 0u64
+    alpha_to_coverage_enable: u32 = 0u32
+    alpha_to_one_enable: u32 = 0u32
+}
+
+@repr(C) @derive(Copy)
+pub struct VkStencilOpState {
+    fail_op: u32 = 0u32
+    pass_op: u32 = 0u32
+    depth_fail_op: u32 = 0u32
+    compare_op: u32 = 0u32
+    compare_mask: u32 = 0u32
+    write_mask: u32 = 0u32
+    reference: u32 = 0u32
+}
+
+@repr(C) @derive(Copy)
+pub struct VkPipelineDepthStencilStateCreateInfo {
+    s_type: u32
+    p_next: u64 = 0u64
+    flags: u32 = 0u32
+    depth_test_enable: u32 = 1u32
+    depth_write_enable: u32 = 1u32
+    depth_compare_op: u32 = VK_COMPARE_OP_LESS
+    depth_bounds_test_enable: u32 = 0u32
+    stencil_test_enable: u32 = 0u32
+    front: VkStencilOpState = VkStencilOpState {}
+    back: VkStencilOpState = VkStencilOpState {}
+    min_depth_bounds: f32 = 0.0
+    max_depth_bounds: f32 = 1.0
+}
+
+@repr(C) @derive(Copy)
+pub struct VkPipelineColorBlendAttachmentState {
+    blend_enable: u32 = 0u32
+    src_color_blend_factor: u32 = 0u32
+    dst_color_blend_factor: u32 = 0u32
+    color_blend_op: u32 = 0u32
+    src_alpha_blend_factor: u32 = 0u32
+    dst_alpha_blend_factor: u32 = 0u32
+    alpha_blend_op: u32 = 0u32
+    color_write_mask: u32 = VK_COLOR_COMPONENT_RGBA
+}
+
+@repr(C) @derive(Copy)
+pub struct VkPipelineColorBlendStateCreateInfo {
+    s_type: u32
+    p_next: u64 = 0u64
+    flags: u32 = 0u32
+    logic_op_enable: u32 = 0u32
+    logic_op: u32 = 0u32
+    attachment_count: u32 = 0u32
+    p_attachments: u64 = 0u64
+    blend_constant_0: f32 = 0.0
+    blend_constant_1: f32 = 0.0
+    blend_constant_2: f32 = 0.0
+    blend_constant_3: f32 = 0.0
+}
+
+@repr(C) @derive(Copy)
+pub struct VkPipelineDynamicStateCreateInfo {
+    s_type: u32
+    p_next: u64 = 0u64
+    flags: u32 = 0u32
+    dynamic_state_count: u32 = 0u32
+    p_dynamic_states: u64 = 0u64
+}
+
+@repr(C) @derive(Copy)
+pub struct VkGraphicsPipelineCreateInfo {
+    s_type: u32
+    p_next: u64 = 0u64
+    flags: u32 = 0u32
+    stage_count: u32 = 0u32
+    p_stages: u64 = 0u64
+    p_vertex_input_state: u64 = 0u64
+    p_input_assembly_state: u64 = 0u64
+    p_tessellation_state: u64 = 0u64
+    p_viewport_state: u64 = 0u64
+    p_rasterization_state: u64 = 0u64
+    p_multisample_state: u64 = 0u64
+    p_depth_stencil_state: u64 = 0u64
+    p_color_blend_state: u64 = 0u64
+    p_dynamic_state: u64 = 0u64
+    layout: u64 = 0u64
+    render_pass: u64 = 0u64
+    subpass: u32 = 0u32
+    base_pipeline_handle: u64 = 0u64
+    base_pipeline_index: i32 = -1
+}
+
+@repr(C) @derive(Copy)
+pub struct VkFramebufferCreateInfo {
+    s_type: u32
+    p_next: u64 = 0u64
+    flags: u32 = 0u32
+    render_pass: u64 = 0u64
+    attachment_count: u32 = 0u32
+    p_attachments: u64 = 0u64
+    width: u32 = 0u32
+    height: u32 = 0u32
+    layers: u32 = 1u32
+}
+
+@repr(C) @derive(Copy)
+pub struct VkCommandPoolCreateInfo {
+    s_type: u32
+    p_next: u64 = 0u64
+    flags: u32 = 0u32
+    queue_family_index: u32 = 0u32
+}
+
+@repr(C) @derive(Copy)
+pub struct VkCommandBufferAllocateInfo {
+    s_type: u32
+    p_next: u64 = 0u64
+    command_pool: u64 = 0u64
+    level: u32 = VK_COMMAND_BUFFER_LEVEL_PRIMARY
+    command_buffer_count: u32 = 1u32
+}
+
+@repr(C) @derive(Copy)
+pub struct VkCommandBufferBeginInfo {
+    s_type: u32
+    p_next: u64 = 0u64
+    flags: u32 = 0u32
+    p_inheritance_info: u64 = 0u64
+}
+
+@repr(C) @derive(Copy)
+pub struct VkClearValue {
+    a: f32 = 0.0
+    b: f32 = 0.0
+    c: f32 = 0.0
+    d: f32 = 0.0
+}
+
+@repr(C) @derive(Copy)
+pub struct VkRenderPassBeginInfo {
+    s_type: u32
+    p_next: u64 = 0u64
+    render_pass: u64 = 0u64
+    framebuffer: u64 = 0u64
+    render_area: VkRect2D = VkRect2D { offset: VkOffset2D { x: 0, y: 0 }, extent: VkExtent2D { width: 0u32, height: 0u32 } }
+    clear_value_count: u32 = 0u32
+    p_clear_values: u64 = 0u64
+}
+
+@repr(C) @derive(Copy)
+pub struct VkSemaphoreCreateInfo {
+    s_type: u32
+    p_next: u64 = 0u64
+    flags: u32 = 0u32
+}
+
+@repr(C) @derive(Copy)
+pub struct VkFenceCreateInfo {
+    s_type: u32
+    p_next: u64 = 0u64
+    flags: u32 = 0u32
+}
+
+@repr(C) @derive(Copy)
+pub struct VkSubmitInfo {
+    s_type: u32
+    p_next: u64 = 0u64
+    wait_semaphore_count: u32 = 0u32
+    p_wait_semaphores: u64 = 0u64
+    p_wait_dst_stage_mask: u64 = 0u64
+    command_buffer_count: u32 = 0u32
+    p_command_buffers: u64 = 0u64
+    signal_semaphore_count: u32 = 0u32
+    p_signal_semaphores: u64 = 0u64
+}
+
+@repr(C) @derive(Copy)
+pub struct VkPresentInfoKHR {
+    s_type: u32
+    p_next: u64 = 0u64
+    wait_semaphore_count: u32 = 0u32
+    p_wait_semaphores: u64 = 0u64
+    swapchain_count: u32 = 0u32
+    p_swapchains: u64 = 0u64
+    p_image_indices: u64 = 0u64
+    p_results: u64 = 0u64
+}
+
+@repr(C) @derive(Copy)
+pub struct PushConstants {
+    mvp: [f32; 16]
+    cam_x: f32
+    cam_y: f32
+    cam_z: f32
+    cam_w: f32
+}

@@ -1,0 +1,303 @@
+namespace blood3d
+
+// Wavefront OBJ loader for models/cornell-box.obj.
+// Vertex layout (40 bytes): pos (vec3), normal (vec3), color+emissive (vec4).
+
+@repr(C) @derive(Copy)
+pub struct Vertex {
+    px: f32
+    py: f32
+    pz: f32
+    nx: f32
+    ny: f32
+    nz: f32
+    cr: f32
+    cg: f32
+    cb: f32
+    emissive: f32
+}
+
+pub struct Mesh {
+    vertices: Vec<Vertex>
+    indices: Vec<u32>
+    bounds_min: math.Vec3
+    bounds_max: math.Vec3
+}
+
+@derive(Copy)
+priv struct MaterialColor {
+    r: f32
+    g: f32
+    b: f32
+    emissive: f32
+}
+
+priv fn material_from_name(name: view str) -> MaterialColor {
+    if name == "Light" {
+        MaterialColor { r: 1.0, g: 0.96, b: 0.88, emissive: 1.0 }
+    } else if name == "BloodyRed" {
+        MaterialColor { r: 0.65, g: 0.05, b: 0.05, emissive: 0.0 }
+    } else if name == "DarkGreen" {
+        MaterialColor { r: 0.12, g: 0.45, b: 0.15, emissive: 0.0 }
+    } else {
+        // "Khaki" and fallback
+        MaterialColor { r: 0.73, g: 0.71, b: 0.68, emissive: 0.0 }
+    }
+}
+
+priv fn parse_f32_simple(tok: view str) -> Option<f32> {
+    let n: u64 = tok.len()
+    if n == 0u64 { return .None }
+    let idx: u64 = 0u64
+    let sign: f64 = 1.0
+    if tok.byte(idx) == 45u8 {
+        sign = -1.0
+        idx = idx + 1u64
+    } else if tok.byte(idx) == 43u8 {
+        idx = idx + 1u64
+    }
+    let int_part: f64 = 0.0
+    let frac_part: f64 = 0.0
+    let frac_div: f64 = 1.0
+    let seen_dot: bool = false
+    let seen_digit: bool = false
+    loop (i: u64 = idx) {
+        if i >= n { break }
+        let b = tok.byte(i)
+        if b >= 48u8 && b <= 57u8 {
+            seen_digit = true
+            let d: f64 = (b - 48u8).to_u64().to_f64()
+            if seen_dot {
+                frac_part = frac_part * 10.0 + d
+                frac_div = frac_div * 10.0
+            } else {
+                int_part = int_part * 10.0 + d
+            }
+        } else if b == 46u8 && !seen_dot {
+            seen_dot = true
+        } else {
+            return .None
+        }
+        continue(i + 1u64)
+    }
+    if !seen_digit { return .None }
+    .Some((sign * (int_part + frac_part / frac_div)).to_f32())
+}
+
+priv fn parse_u64_simple(tok: view str) -> Option<u64> {
+    let n: u64 = tok.len()
+    if n == 0u64 { return .None }
+    let acc: u64 = 0u64
+    loop (i: u64 = 0u64) {
+        if i >= n { break }
+        let b = tok.byte(i)
+        if b >= 48u8 && b <= 57u8 {
+            acc = acc * 10u64 + (b - 48u8).to_u64()
+        } else {
+            return .None
+        }
+        continue(i + 1u64)
+    }
+    .Some(acc)
+}
+
+priv fn split_spaces(line: view str) -> Vec<str> {
+    let parts: Vec<str> = Vec.new()
+    let n: u64 = line.len()
+    let i: u64 = 0u64
+    loop {
+        while i < n && (line.byte(i) == 32u8 || line.byte(i) == 9u8 || line.byte(i) == 13u8) {
+            i = i + 1u64
+        }
+        if i >= n { break }
+        let start = i
+        while i < n && line.byte(i) != 32u8 && line.byte(i) != 9u8 && line.byte(i) != 13u8 {
+            i = i + 1u64
+        }
+        parts.push(line[start..i].clone())
+    }
+    parts
+}
+
+priv fn parse_face_corner(tok: view str) -> Option<(u64, Option<u64>)> {
+    let n: u64 = tok.len()
+    let s1: Option<u64> = .None
+    let s2: Option<u64> = .None
+    for i in 0..n {
+        if tok.byte(i) == 47u8 {
+            if s1 is .None {
+                s1 = .Some(i)
+            } else if s2 is .None {
+                s2 = .Some(i)
+            }
+        }
+    }
+    match (s1, s2) {
+        (.None, _) => {
+            let .Some(vi) = parse_u64_simple(tok) else { return .None }
+            .Some((vi, .None))
+        }
+        (.Some(i1), .None) => {
+            let .Some(vi) = parse_u64_simple(tok[0u64..i1]) else { return .None }
+            .Some((vi, .None))
+        }
+        (.Some(i1), .Some(i2)) => {
+            let .Some(vi) = parse_u64_simple(tok[0u64..i1]) else { return .None }
+            let ni: Option<u64> = if i2 + 1u64 < n {
+                parse_u64_simple(tok[i2 + 1u64..n])
+            } else {
+                .None
+            }
+            .Some((vi, ni))
+        }
+    }
+}
+
+pub fn parse_obj(text: str) -> Mesh {
+    let positions: Vec<math.Vec3> = Vec.new()
+    let normals: Vec<math.Vec3> = Vec.new()
+    let verts: Vec<Vertex> = Vec.new()
+    let idxs: Vec<u32> = Vec.new()
+
+    let mat = material_from_name("Khaki")
+    let n: u64 = text.len()
+    let line_start: u64 = 0u64
+
+    let min_x: f32 = 1000000.0
+    let min_y: f32 = 1000000.0
+    let min_z: f32 = 1000000.0
+    let max_x: f32 = -1000000.0
+    let max_y: f32 = -1000000.0
+    let max_z: f32 = -1000000.0
+
+    loop (pos: u64 = 0u64) {
+        if pos > n { break }
+        if pos == n || text.byte(pos) == 10u8 {
+            let line: view str = text[line_start..pos]
+            line_start = pos + 1u64
+            let toks = split_spaces(line)
+            if toks.len() > 0u64 {
+                let tag: view str = toks[0]
+                if tag == "v" && toks.len() >= 4u64 {
+                    match (parse_f32_simple(toks[1]), parse_f32_simple(toks[2]), parse_f32_simple(toks[3])) {
+                        (.Some(x), .Some(y), .Some(z)) => {
+                            positions.push(math.Vec3.new(x, y, z))
+                            if x < min_x { min_x = x }
+                            if y < min_y { min_y = y }
+                            if z < min_z { min_z = z }
+                            if x > max_x { max_x = x }
+                            if y > max_y { max_y = y }
+                            if z > max_z { max_z = z }
+                        }
+                        _ => {}
+                    }
+                } else if tag == "vn" && toks.len() >= 4u64 {
+                    match (parse_f32_simple(toks[1]), parse_f32_simple(toks[2]), parse_f32_simple(toks[3])) {
+                        (.Some(x), .Some(y), .Some(z)) => {
+                            normals.push(math.Vec3.new(x, y, z).normalize_or_zero())
+                        }
+                        _ => {}
+                    }
+                } else if tag == "usemtl" && toks.len() >= 2u64 {
+                    mat = material_from_name(toks[1])
+                } else if tag == "f" && toks.len() >= 4u64 {
+                    // Fan-triangulate the face (handles tris and quads).
+                    let first_v: u32 = verts.len().to_u32()
+                    let count: u64 = 0u64
+                    for ti in 1..toks.len() {
+                        let .Some((vi, ni_opt)) = parse_face_corner(toks[ti]) else { continue }
+                        if vi == 0u64 || vi > positions.len() { continue }
+                        let p = positions[vi - 1u64]
+                        let nm = match (ni_opt) {
+                            .Some(ni) if ni > 0u64 && ni <= normals.len() => normals[ni - 1u64]
+                            _ => math.Vec3.new(0.0, 1.0, 0.0)
+                        }
+                        verts.push(Vertex {
+                            px: p.x
+                            py: p.y
+                            pz: p.z
+                            nx: nm.x
+                            ny: nm.y
+                            nz: nm.z
+                            cr: mat.r
+                            cg: mat.g
+                            cb: mat.b
+                            emissive: mat.emissive
+                        })
+                        count = count + 1u64
+                    }
+                    if count >= 3u64 {
+                        for k in 1..(count - 1u64) {
+                            idxs.push(first_v)
+                            idxs.push(first_v + k.to_u32())
+                            idxs.push(first_v + (k + 1u64).to_u32())
+                        }
+                    }
+                }
+            }
+        }
+        continue(pos + 1u64)
+    }
+
+    let bmin = if positions.len() > 0u64 { math.Vec3.new(min_x, min_y, min_z) } else { math.Vec3.ZERO }
+    let bmax = if positions.len() > 0u64 { math.Vec3.new(max_x, max_y, max_z) } else { math.Vec3.ZERO }
+
+    Mesh { vertices: verts, indices: idxs, bounds_min: bmin, bounds_max: bmax }
+}
+
+pub fn load_cornell_box(path: str) -> Mesh needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let bytes = std.sys.Fs.read_regular_bounded(path, 16777216u64)?
+    let text = bytes.to_str()?
+    parse_obj(text)
+}
+
+priv fn push_u32_le(mut out: Vec<u8>, v: u32) {
+    out.push((v & 255u32).to_u8())
+    out.push(((v >> 8u32) & 255u32).to_u8())
+    out.push(((v >> 16u32) & 255u32).to_u8())
+    out.push(((v >> 24u32) & 255u32).to_u8())
+}
+
+pub fn vertices_to_bytes(verts: [Vertex]) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(verts.len() * 40u64)
+    for v in verts {
+        let fs: [f32; 10] = [v.px, v.py, v.pz, v.nx, v.ny, v.nz, v.cr, v.cg, v.cb, v.emissive]
+        for f in fs {
+            push_u32_le(mut out, f.to_bits())
+        }
+    }
+    out
+}
+
+pub fn indices_to_bytes(idxs: [u32]) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(idxs.len() * 4u64)
+    for i in idxs {
+        push_u32_le(mut out, i)
+    }
+    out
+}
+
+test "parse_obj loads cornell-box.obj" {
+    let mesh = provide { std.sys.SystemFs } {
+        load_cornell_box("models/cornell-box.obj")?
+    }
+    // 32 triangles -> 96 vertices, 96 indices
+    assert mesh.vertices.len() == 96u64
+    assert mesh.indices.len() == 96u64
+    assert vertices_to_bytes(mesh.vertices.view_of()).len() == 96u64 * 40u64
+    assert indices_to_bytes(mesh.indices.view_of()).len() == 96u64 * 4u64
+    for idx in mesh.indices {
+        assert idx.to_u64() < mesh.vertices.len()
+    }
+    for v in mesh.vertices {
+        let n = math.Vec3.new(v.nx, v.ny, v.nz)
+        let len = n.length()
+        assert len > 0.99 && len < 1.01
+    }
+    // Verify we saw the emissive light material
+    let emissive_count: u64 = 0u64
+    for v in mesh.vertices {
+        if v.emissive > 0.5 { emissive_count = emissive_count + 1u64 }
+    }
+    assert emissive_count == 6u64
+}

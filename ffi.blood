@@ -1,0 +1,122 @@
+namespace blood3d
+
+// Direct extern service bindings for SDL3 and Vulkan (Method 2: pure Blood, no C files).
+
+pub extern service Sdl {
+    fn init(flags: u32) -> bool = "SDL_Init"
+    fn quit() = "SDL_Quit"
+    fn get_error() -> std.ffi.CStr = "SDL_GetError"
+    fn create_window(title: std.ffi.CStr, w: i32, h: i32, flags: u64) -> u64 = "SDL_CreateWindow"
+    fn destroy_window(window: u64) = "SDL_DestroyWindow"
+    fn get_window_size_in_pixels(window: u64, mut w: i32, mut h: i32) -> bool = "SDL_GetWindowSizeInPixels"
+    fn poll_event(@ptr mut event: [u8]) -> bool = "SDL_PollEvent"
+    fn get_mouse_state(mut x: f32, mut y: f32) -> u32 = "SDL_GetMouseState"
+    fn vulkan_get_instance_extensions(mut count: u32) -> u64 = "SDL_Vulkan_GetInstanceExtensions"
+    fn vulkan_create_surface(window: u64, instance: u64, allocator: u64, mut surface: u64) -> bool = "SDL_Vulkan_CreateSurface"
+    fn vulkan_destroy_surface(instance: u64, surface: u64, allocator: u64) = "SDL_Vulkan_DestroySurface"
+
+    // Helper calls using SDL3's exported libc-like entry points (zero extra C code)
+    fn memcpy_to_raw(dst: u64, @ptr src: [u8], len: std.ffi.CSize) -> u64 = "SDL_memcpy"
+    fn raw_addr_bytes(@ptr p: [u8], c: i32, len: std.ffi.CSize) -> u64 = "SDL_memset"
+    fn raw_addr_u64(@ptr p: [u64], c: i32, len: std.ffi.CSize) -> u64 = "SDL_memset"
+    fn raw_addr_u32(@ptr p: [u32], c: i32, len: std.ffi.CSize) -> u64 = "SDL_memset"
+    fn raw_addr_f32(@ptr p: [f32], c: i32, len: std.ffi.CSize) -> u64 = "SDL_memset"
+    fn raw_addr_app(p: VkApplicationInfo, c: i32, len: std.ffi.CSize) -> u64 = "SDL_memset"
+    fn raw_addr_queue(p: VkDeviceQueueCreateInfo, c: i32, len: std.ffi.CSize) -> u64 = "SDL_memset"
+    fn raw_addr_push(@ptr p: [VkPushConstantRange], c: i32, len: std.ffi.CSize) -> u64 = "SDL_memset"
+    fn raw_addr_att_desc(@ptr p: [VkAttachmentDescription], c: i32, len: std.ffi.CSize) -> u64 = "SDL_memset"
+    fn raw_addr_att_ref(p: VkAttachmentReference, c: i32, len: std.ffi.CSize) -> u64 = "SDL_memset"
+    fn raw_addr_subpass(p: VkSubpassDescription, c: i32, len: std.ffi.CSize) -> u64 = "SDL_memset"
+    fn raw_addr_dep(p: VkSubpassDependency, c: i32, len: std.ffi.CSize) -> u64 = "SDL_memset"
+    fn raw_addr_stages(@ptr p: [VkPipelineShaderStageCreateInfo], c: i32, len: std.ffi.CSize) -> u64 = "SDL_memset"
+    fn raw_addr_bind(p: VkVertexInputBindingDescription, c: i32, len: std.ffi.CSize) -> u64 = "SDL_memset"
+    fn raw_addr_attrs(@ptr p: [VkVertexInputAttributeDescription], c: i32, len: std.ffi.CSize) -> u64 = "SDL_memset"
+    fn raw_addr_vinput(p: VkPipelineVertexInputStateCreateInfo, c: i32, len: std.ffi.CSize) -> u64 = "SDL_memset"
+    fn raw_addr_iasm(p: VkPipelineInputAssemblyStateCreateInfo, c: i32, len: std.ffi.CSize) -> u64 = "SDL_memset"
+    fn raw_addr_vp(p: VkPipelineViewportStateCreateInfo, c: i32, len: std.ffi.CSize) -> u64 = "SDL_memset"
+    fn raw_addr_rast(p: VkPipelineRasterizationStateCreateInfo, c: i32, len: std.ffi.CSize) -> u64 = "SDL_memset"
+    fn raw_addr_ms(p: VkPipelineMultisampleStateCreateInfo, c: i32, len: std.ffi.CSize) -> u64 = "SDL_memset"
+    fn raw_addr_ds(p: VkPipelineDepthStencilStateCreateInfo, c: i32, len: std.ffi.CSize) -> u64 = "SDL_memset"
+    fn raw_addr_cb_att(p: VkPipelineColorBlendAttachmentState, c: i32, len: std.ffi.CSize) -> u64 = "SDL_memset"
+    fn raw_addr_cb(p: VkPipelineColorBlendStateCreateInfo, c: i32, len: std.ffi.CSize) -> u64 = "SDL_memset"
+    fn raw_addr_dyn(p: VkPipelineDynamicStateCreateInfo, c: i32, len: std.ffi.CSize) -> u64 = "SDL_memset"
+    fn raw_addr_clears(@ptr p: [VkClearValue], c: i32, len: std.ffi.CSize) -> u64 = "SDL_memset"
+}
+
+pub extern service Vk {
+    // Instance & device discovery
+    fn create_instance(info: VkInstanceCreateInfo, allocator: u64, mut instance: u64) -> i32 = "vkCreateInstance"
+    fn destroy_instance(instance: u64, allocator: u64) = "vkDestroyInstance"
+    fn enumerate_physical_devices(instance: u64, mut count: u32, @ptr devices: Option<[u64]>) -> i32 = "vkEnumeratePhysicalDevices"
+    fn get_physical_device_queue_family_properties(phys: u64, mut count: u32, @ptr props: Option<[VkQueueFamilyProperties]>) = "vkGetPhysicalDeviceQueueFamilyProperties"
+    fn get_physical_device_surface_support_khr(phys: u64, queue_family: u32, surface: u64, mut supported: u32) -> i32 = "vkGetPhysicalDeviceSurfaceSupportKHR"
+    fn get_physical_device_memory_properties(phys: u64, mut props: VkPhysicalDeviceMemoryProperties) = "vkGetPhysicalDeviceMemoryProperties"
+    fn create_device(phys: u64, info: VkDeviceCreateInfo, allocator: u64, mut device: u64) -> i32 = "vkCreateDevice"
+    fn destroy_device(device: u64, allocator: u64) = "vkDestroyDevice"
+    fn get_device_queue(device: u64, queue_family: u32, queue_index: u32, mut queue: u64) = "vkGetDeviceQueue"
+    fn device_wait_idle(device: u64) -> i32 = "vkDeviceWaitIdle"
+
+    // Surface & swapchain
+    fn get_physical_device_surface_capabilities_khr(phys: u64, surface: u64, mut caps: VkSurfaceCapabilitiesKHR) -> i32 = "vkGetPhysicalDeviceSurfaceCapabilitiesKHR"
+    fn get_physical_device_surface_formats_khr(phys: u64, surface: u64, mut count: u32, @ptr formats: Option<[VkSurfaceFormatKHR]>) -> i32 = "vkGetPhysicalDeviceSurfaceFormatsKHR"
+    fn create_swapchain_khr(device: u64, info: VkSwapchainCreateInfoKHR, allocator: u64, mut swapchain: u64) -> i32 = "vkCreateSwapchainKHR"
+    fn destroy_swapchain_khr(device: u64, swapchain: u64, allocator: u64) = "vkDestroySwapchainKHR"
+    fn get_swapchain_images_khr(device: u64, swapchain: u64, mut count: u32, @ptr images: Option<[u64]>) -> i32 = "vkGetSwapchainImagesKHR"
+    fn acquire_next_image_khr(device: u64, swapchain: u64, timeout: u64, semaphore: u64, fence: u64, mut image_index: u32) -> i32 = "vkAcquireNextImageKHR"
+    fn queue_present_khr(queue: u64, info: VkPresentInfoKHR) -> i32 = "vkQueuePresentKHR"
+
+    // Images & views
+    fn create_image(device: u64, info: VkImageCreateInfo, allocator: u64, mut image: u64) -> i32 = "vkCreateImage"
+    fn destroy_image(device: u64, image: u64, allocator: u64) = "vkDestroyImage"
+    fn get_image_memory_requirements(device: u64, image: u64, mut reqs: VkMemoryRequirements) = "vkGetImageMemoryRequirements"
+    fn bind_image_memory(device: u64, image: u64, mem: u64, offset: u64) -> i32 = "vkBindImageMemory"
+    fn create_image_view(device: u64, info: VkImageViewCreateInfo, allocator: u64, mut view: u64) -> i32 = "vkCreateImageView"
+    fn destroy_image_view(device: u64, view: u64, allocator: u64) = "vkDestroyImageView"
+
+    // Buffers & memory
+    fn create_buffer(device: u64, info: VkBufferCreateInfo, allocator: u64, mut buf: u64) -> i32 = "vkCreateBuffer"
+    fn destroy_buffer(device: u64, buf: u64, allocator: u64) = "vkDestroyBuffer"
+    fn get_buffer_memory_requirements(device: u64, buf: u64, mut reqs: VkMemoryRequirements) = "vkGetBufferMemoryRequirements"
+    fn bind_buffer_memory(device: u64, buf: u64, mem: u64, offset: u64) -> i32 = "vkBindBufferMemory"
+    fn allocate_memory(device: u64, info: VkMemoryAllocateInfo, allocator: u64, mut mem: u64) -> i32 = "vkAllocateMemory"
+    fn free_memory(device: u64, mem: u64, allocator: u64) = "vkFreeMemory"
+    fn map_memory(device: u64, mem: u64, offset: u64, size: u64, flags: u32, mut data: u64) -> i32 = "vkMapMemory"
+    fn unmap_memory(device: u64, mem: u64) = "vkUnmapMemory"
+
+    // Shaders, render pass, pipeline, framebuffers
+    fn create_shader_module(device: u64, info: VkShaderModuleCreateInfo, allocator: u64, mut module: u64) -> i32 = "vkCreateShaderModule"
+    fn destroy_shader_module(device: u64, module: u64, allocator: u64) = "vkDestroyShaderModule"
+    fn create_pipeline_layout(device: u64, info: VkPipelineLayoutCreateInfo, allocator: u64, mut layout: u64) -> i32 = "vkCreatePipelineLayout"
+    fn destroy_pipeline_layout(device: u64, layout: u64, allocator: u64) = "vkDestroyPipelineLayout"
+    fn create_render_pass(device: u64, info: VkRenderPassCreateInfo, allocator: u64, mut rp: u64) -> i32 = "vkCreateRenderPass"
+    fn destroy_render_pass(device: u64, rp: u64, allocator: u64) = "vkDestroyRenderPass"
+    fn create_graphics_pipelines(device: u64, cache: u64, count: u32, @ptr infos: [VkGraphicsPipelineCreateInfo], allocator: u64, @ptr mut pipelines: [u64]) -> i32 = "vkCreateGraphicsPipelines"
+    fn destroy_pipeline(device: u64, pipeline: u64, allocator: u64) = "vkDestroyPipeline"
+    fn create_framebuffer(device: u64, info: VkFramebufferCreateInfo, allocator: u64, mut fb: u64) -> i32 = "vkCreateFramebuffer"
+    fn destroy_framebuffer(device: u64, fb: u64, allocator: u64) = "vkDestroyFramebuffer"
+
+    // Commands & sync
+    fn create_command_pool(device: u64, info: VkCommandPoolCreateInfo, allocator: u64, mut pool: u64) -> i32 = "vkCreateCommandPool"
+    fn destroy_command_pool(device: u64, pool: u64, allocator: u64) = "vkDestroyCommandPool"
+    fn allocate_command_buffers(device: u64, info: VkCommandBufferAllocateInfo, @ptr mut bufs: [u64]) -> i32 = "vkAllocateCommandBuffers"
+    fn reset_command_buffer(cmd: u64, flags: u32) -> i32 = "vkResetCommandBuffer"
+    fn begin_command_buffer(cmd: u64, info: VkCommandBufferBeginInfo) -> i32 = "vkBeginCommandBuffer"
+    fn end_command_buffer(cmd: u64) -> i32 = "vkEndCommandBuffer"
+    fn cmd_begin_render_pass(cmd: u64, info: VkRenderPassBeginInfo, contents: u32) = "vkCmdBeginRenderPass"
+    fn cmd_end_render_pass(cmd: u64) = "vkCmdEndRenderPass"
+    fn cmd_bind_pipeline(cmd: u64, bind_point: u32, pipeline: u64) = "vkCmdBindPipeline"
+    fn cmd_set_viewport(cmd: u64, first: u32, count: u32, @ptr viewports: [VkViewport]) = "vkCmdSetViewport"
+    fn cmd_set_scissor(cmd: u64, first: u32, count: u32, @ptr scissors: [VkRect2D]) = "vkCmdSetScissor"
+    fn cmd_bind_vertex_buffers(cmd: u64, first: u32, count: u32, @ptr buffers: [u64], @ptr offsets: [u64]) = "vkCmdBindVertexBuffers"
+    fn cmd_bind_index_buffer(cmd: u64, buffer: u64, offset: u64, index_type: u32) = "vkCmdBindIndexBuffer"
+    fn cmd_push_constants(cmd: u64, layout: u64, stage_flags: u32, offset: u32, size: u32, p_values: PushConstants) = "vkCmdPushConstants"
+    fn cmd_draw_indexed(cmd: u64, index_count: u32, instance_count: u32, first_index: u32, vertex_offset: i32, first_instance: u32) = "vkCmdDrawIndexed"
+
+    fn create_semaphore(device: u64, info: VkSemaphoreCreateInfo, allocator: u64, mut sem: u64) -> i32 = "vkCreateSemaphore"
+    fn destroy_semaphore(device: u64, sem: u64, allocator: u64) = "vkDestroySemaphore"
+    fn create_fence(device: u64, info: VkFenceCreateInfo, allocator: u64, mut fence: u64) -> i32 = "vkCreateFence"
+    fn destroy_fence(device: u64, fence: u64, allocator: u64) = "vkDestroyFence"
+    fn wait_for_fences(device: u64, count: u32, @ptr fences: [u64], wait_all: u32, timeout: u64) -> i32 = "vkWaitForFences"
+    fn reset_fences(device: u64, count: u32, @ptr fences: [u64]) -> i32 = "vkResetFences"
+    fn queue_submit(queue: u64, count: u32, @ptr submits: [VkSubmitInfo], fence: u64) -> i32 = "vkQueueSubmit"
+}

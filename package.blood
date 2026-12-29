@@ -1,0 +1,14 @@
+Package {
+    name: "blood3d"
+    version: "0.1.0"
+    entry: "blood3d.main"
+    deps: [
+        Dep { name: "math", source: .Blood }
+    ]
+    ffi: Ffi {
+        symbols: ["vk*", "SDL_*"]
+        linux: Link {
+            libs: ["vulkan", "SDL3"]
+        }
+    }
+}
